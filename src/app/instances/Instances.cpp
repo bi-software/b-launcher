@@ -1,4 +1,5 @@
 #include "app/instances/Instances.h"
+#include "app/instances/FolderOrder.h"
 #include "app/instances/Installer.h"
 #include "app/system/Config.h"
 #include "app/system/Deletion.h"
@@ -1400,6 +1401,19 @@ namespace Instances {
             return;
         }
         std::swap(roots[(size_t) from], roots[(size_t) to]);
+        savePrefs();
+    }
+
+    void arrangeSources(const std::vector<std::string>& keys) {
+        std::vector<Source> sorted = applyFolderOrder(roots, keys);
+        bool same = sorted.size() == roots.size();
+        for (size_t i = 0; same && i < sorted.size(); i++) {
+            same = sorted[i].key == roots[i].key;
+        }
+        if (same) {
+            return;
+        }
+        roots = std::move(sorted);
         savePrefs();
     }
 
