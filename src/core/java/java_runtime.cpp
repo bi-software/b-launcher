@@ -131,9 +131,8 @@ result<std::vector<runtime_entry>>
 fetch_runtime_index (const net::mirror_provider &mirror,
                      cancellation_token token)
 {
-  BLB_TRY_ASSIGN (auto body,
-                  net::http_get (mirror.resolve (runtime_index_url), token));
-  return parse_runtime_index (body);
+  return net::http_get_parsed (mirror.resolve (runtime_index_url),
+                               parse_runtime_index, token);
 }
 
 std::filesystem::path
@@ -189,14 +188,19 @@ install_runtime (install::game_installer &installer,
         errc::java_not_found,
         sformat ("runtime '{}' is not available for {}", component, platform));
 
+  auto expected = parse_sha1 (entry->manifest_sha1);
   BLB_TRY_ASSIGN (
-      auto manifest_text,
-      net::http_get (installer.mirror ().resolve (entry->manifest_url),
-                     token));
-  if (auto expected = parse_sha1 (entry->manifest_sha1);
-      expected && sha1::digest (manifest_text) != *expected)
-    return make_error (errc::checksum_mismatch, "runtime manifest mismatch");
-  BLB_TRY_ASSIGN (auto files, parse_runtime_manifest (manifest_text));
+      auto files,
+      net::http_get_parsed (
+          installer.mirror ().resolve (entry->manifest_url),
+          [&] (std::string_view manifest_text)
+              -> result<std::vector<runtime_file>> {
+            if (expected && sha1::digest (manifest_text) != *expected)
+              return make_error (errc::checksum_mismatch,
+                                 "runtime manifest mismatch");
+            return parse_runtime_manifest (manifest_text);
+          },
+          token));
 
   auto relative_base
       = sformat ("runtime/{}/{}/{}", component, platform, component);

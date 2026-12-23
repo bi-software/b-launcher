@@ -218,7 +218,8 @@ verify_files (std::span<const planned_file> files,
         }
       if (options.mode == verify_mode::existence)
         continue;
-      if (file.size >= 0 && st.size != static_cast<std::uint64_t> (file.size))
+      if ((file.strict_size || !file.sha1) && file.size >= 0
+          && st.size != static_cast<std::uint64_t> (file.size))
         {
           bad[i] = 1;
           continue;

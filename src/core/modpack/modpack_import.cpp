@@ -211,6 +211,7 @@ import_modpack (install::game_installer &installer,
                 if (!f.sha1.empty ())
                   p.sha1 = parse_sha1 (f.sha1);
                 p.size = f.size;
+                p.strict_size = !p.sha1.has_value ();
                 planned.push_back (std::move (p));
               }
             if (planned.empty ())
@@ -252,7 +253,13 @@ import_modpack (install::game_installer &installer,
   std::map<std::string, owned_file> record;
   for (const auto &f : files)
     if (!f.urls.empty () && fs::safe_relative (f.path))
-      record[f.path] = { to_lower (f.sha1), std::nullopt, f.size };
+      {
+        auto st = fs::stat (game_dir / path_from_utf8 (f.path));
+        auto actual_size = st.exists && !st.is_directory
+                               ? static_cast<std::int64_t> (st.size)
+                               : f.size;
+        record[f.path] = { to_lower (f.sha1), std::nullopt, actual_size };
+      }
   for (auto &[path, file] : owned)
     record[path] = std::move (file);
   BLB_TRY (detail::write_pack_info (

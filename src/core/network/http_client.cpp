@@ -123,19 +123,9 @@ check_cancel (void *user, curl_off_t, curl_off_t, curl_off_t, curl_off_t)
   return static_cast<cancellation_token *> (user)->is_cancelled () ? 1 : 0;
 }
 
-}
-
-std::string_view
-http_response::header (std::string_view name) const
-{
-  for (const auto &h : headers)
-    if (iequals (h.name, name))
-      return h.value;
-  return {};
-}
-
 result<http_response>
-http_send (const http_request &request, cancellation_token token)
+http_send_impl (const http_request &request, cancellation_token token,
+                bool update_health)
 {
   BLB_TRY (token.check ());
   detail::ensure_curl ();
@@ -197,10 +187,13 @@ http_send (const http_request &request, cancellation_token token)
   auto code = curl_easy_perform (easy);
   long status = 0;
   curl_easy_getinfo (easy, CURLINFO_RESPONSE_CODE, &status);
-  if (detail::host_failure (code, status))
-    detail::note_host (request.url, false);
-  else if (code == CURLE_OK)
-    detail::note_host (request.url, true);
+  if (update_health)
+    {
+      if (detail::host_failure (code, status))
+        detail::note_host (request.url, false);
+      else if (code == CURLE_OK)
+        detail::note_host (request.url, true);
+    }
   curl_easy_setopt (easy, CURLOPT_HTTPHEADER, nullptr);
   curl_easy_setopt (easy, CURLOPT_ERRORBUFFER, nullptr);
   curl_slist_free_all (headers);
@@ -218,6 +211,23 @@ http_send (const http_request &request, cancellation_token token)
   return response;
 }
 
+}
+
+std::string_view
+http_response::header (std::string_view name) const
+{
+  for (const auto &h : headers)
+    if (iequals (h.name, name))
+      return h.value;
+  return {};
+}
+
+result<http_response>
+http_send (const http_request &request, cancellation_token token)
+{
+  return http_send_impl (request, token, true);
+}
+
 result<std::string>
 http_get (std::string_view url, cancellation_token token)
 {
@@ -232,6 +242,14 @@ http_get (std::string_view url, cancellation_token token)
 
 result<std::string>
 http_get (std::span<const std::string> urls, cancellation_token token)
+{
+  return http_get (urls, {}, token);
+}
+
+result<std::string>
+http_get (std::span<const std::string> urls,
+          const std::function<result<void> (std::string_view)> &validate,
+          cancellation_token token)
 {
   if (urls.empty ())
     return make_error (errc::invalid_argument, "no url");
@@ -249,13 +267,44 @@ http_get (std::span<const std::string> urls, cancellation_token token)
   error last;
   for (const auto &url : ordered)
     {
-      auto body = http_get (url, token);
-      if (body)
-        return body;
-      last = std::move (body).err ();
-      if (last.code == errc::cancelled)
-        return last;
-      s_log.warn ("request failed, trying next source: {}", last.message);
+      http_request request;
+      request.url = url;
+      auto response = http_send_impl (request, token, !validate);
+      if (!response)
+        {
+          last = std::move (response).err ();
+          if (last.code == errc::cancelled)
+            return last;
+          if (validate)
+            detail::note_host (url, false);
+          s_log.warn ("request failed, trying next source: {}", last.message);
+          continue;
+        }
+      if (!response->ok ())
+        {
+          if (validate && (response->status == 429 || response->status >= 500))
+            detail::note_host (url, false);
+          last = make_error (errc::http_status,
+                             sformat ("HTTP {} ({})", response->status, url));
+          s_log.warn ("request failed, trying next source: {}", last.message);
+          continue;
+        }
+      if (validate)
+        {
+          auto valid = validate (response->body);
+          if (!valid)
+            {
+              last = std::move (valid).err ();
+              if (last.code == errc::cancelled)
+                return last;
+              detail::note_host (url, false);
+              s_log.warn ("invalid response from {}, trying next source: {}",
+                          url, last.message);
+              continue;
+            }
+          detail::note_host (url, true);
+        }
+      return std::move (response->body);
     }
   return last;
 }

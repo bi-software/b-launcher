@@ -85,9 +85,6 @@ present (const local_file &local)
 result<bool>
 matches (local_file &local, const owned_file &owned, cancellation_token token)
 {
-  if (owned.size >= 0
-      && local.stat.size != static_cast<std::uint64_t> (owned.size))
-    return false;
   if (!owned.sha1.empty ())
     {
       if (!local.sha1)
@@ -97,6 +94,9 @@ matches (local_file &local, const owned_file &owned, cancellation_token token)
         }
       return *local.sha1 == owned.sha1;
     }
+  if (owned.size >= 0
+      && local.stat.size != static_cast<std::uint64_t> (owned.size))
+    return false;
   if (owned.crc)
     {
       if (!local.crc)
@@ -112,10 +112,10 @@ matches (local_file &local, const owned_file &owned, cancellation_token token)
 bool
 same_owned (const owned_file &a, const owned_file &b)
 {
-  if (a.size >= 0 && b.size >= 0 && a.size != b.size)
-    return false;
   if (!a.sha1.empty () && !b.sha1.empty ())
     return a.sha1 == b.sha1;
+  if (a.size >= 0 && b.size >= 0 && a.size != b.size)
+    return false;
   if (a.crc && b.crc)
     return *a.crc == *b.crc;
   return false;
@@ -727,6 +727,7 @@ apply_update (install::game_installer &installer, const update_plan &plan,
       if (!f.sha1.empty ())
         p.sha1 = parse_sha1 (f.sha1);
       p.size = f.size;
+      p.strict_size = !p.sha1.has_value ();
       planned.push_back (std::move (p));
     }
   if (!planned.empty ())
@@ -809,8 +810,20 @@ apply_update (install::game_installer &installer, const update_plan &plan,
   for (auto it = emptied.rbegin (); it != emptied.rend (); ++it)
     prune_empty (game_dir, *it);
   BLB_TRY (token.check ());
+  auto owned = plan.owned;
+  for (const auto &item : plan.items)
+    {
+      if (!item.file || !wanted (item))
+        continue;
+      const auto &f = manifest.files[*item.file];
+      auto placed = item.disabled ? f.path + ".disabled" : f.path;
+      auto st = fs::stat (game_dir / path_from_utf8 (placed));
+      if (st.exists && !st.is_directory)
+        if (auto it = owned.find (f.path); it != owned.end ())
+          it->second.size = static_cast<std::int64_t> (st.size);
+    }
   BLB_TRY (detail::write_pack_info (layout.version_dir (plan.id), manifest,
-                                    origin, plan.owned));
+                                    origin, owned));
   s_log.info ("updated {} to {} {}", plan.id, manifest.name, manifest.version);
   return ok ();
 }

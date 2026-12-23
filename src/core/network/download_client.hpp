@@ -25,6 +25,9 @@ struct download_task
   std::optional<sha1_digest> sha1;
   std::int64_t size = -1;
   bool executable = false;
+  // When false and `sha1` is set, `size` is treated as a progress estimate
+  // rather than a hard failure/truncation limit.
+  bool strict_size = true;
 };
 
 struct download_options

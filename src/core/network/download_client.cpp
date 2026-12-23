@@ -60,7 +60,8 @@ already_there (const download_task &task)
   auto st = fs::stat (task.target);
   if (!st.exists || st.is_directory)
     return false;
-  if (task.size >= 0 && static_cast<std::int64_t> (st.size) != task.size)
+  if ((task.strict_size || !task.sha1) && task.size >= 0
+      && static_cast<std::int64_t> (st.size) != task.size)
     return false;
   if (task.sha1)
     {
@@ -317,6 +318,14 @@ download_client_impl::run (std::span<const download_task> tasks,
                 {
                   if (task.size < 0)
                     progress->add_total (c.bytes, 0);
+                  else if (!task.strict_size)
+                    {
+                      auto estimated = static_cast<std::uint64_t> (task.size);
+                      if (c.bytes > estimated)
+                        progress->add_total (c.bytes - estimated, 0);
+                      else if (c.bytes < estimated)
+                        progress->add_done (estimated - c.bytes);
+                    }
                   progress->item_done ();
                 }
               continue;
@@ -413,7 +422,8 @@ download_client_impl::run (std::span<const download_task> tasks,
               waiting.emplace_back (index, attempt);
               continue;
             }
-          if (tasks[index].size >= split_threshold)
+          if ((tasks[index].strict_size || !tasks[index].sha1)
+              && tasks[index].size >= split_threshold)
             {
               open_job (tasks[index], index, attempt, settings, proxy);
               continue;

@@ -6,6 +6,7 @@
 #include <chrono>
 #include <cstddef>
 #include <functional>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -72,6 +73,33 @@ result<std::string> http_get (std::string_view url,
                               cancellation_token token = {});
 result<std::string> http_get (std::span<const std::string> urls,
                               cancellation_token token = {});
+result<std::string>
+http_get (std::span<const std::string> urls,
+          const std::function<result<void> (std::string_view)> &validate,
+          cancellation_token token = {});
+
+template <typename Parse>
+auto
+http_get_parsed (std::span<const std::string> urls, Parse &&parse,
+                 cancellation_token token = {})
+    -> decltype (parse (std::string_view ()))
+{
+  using result_type = decltype (parse (std::string_view ()));
+  std::optional<typename result_type::value_type> parsed;
+  auto fetched = http_get (
+      urls,
+      [&] (std::string_view body) -> result<void> {
+        auto r = parse (body);
+        if (!r)
+          return std::move (r).err ();
+        parsed = std::move (*r);
+        return ok ();
+      },
+      token);
+  if (!fetched)
+    return std::move (fetched).err ();
+  return std::move (*parsed);
+}
 result<http_response> http_post_json (std::string_view url, std::string body,
                                       std::vector<http_header> headers = {},
                                       cancellation_token token = {});

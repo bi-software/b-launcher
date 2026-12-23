@@ -4,6 +4,7 @@
 #include <core/base/strings.hpp>
 #include <core/base/zip.hpp>
 #include <core/installer/server_installer.hpp>
+#include <core/network/http_client.hpp>
 
 #include "core/installer/loader_impl.hpp"
 
@@ -113,10 +114,18 @@ install_fabric (detail::loader_context &ctx, const loader_info &loader,
       = sformat ("{}/{}/versions/loader/{}/{}/server/json",
                  detail::fabric_meta_root (loader.type), quilt ? "v3" : "v2",
                  url_encode (ctx.minecraft), url_encode (loader.version));
-  BLB_TRY_ASSIGN (auto body, detail::fetch_text (ctx, url));
-  BLB_TRY_ASSIGN (auto profile, meta::parse_version (body));
-  if (profile.main_class.empty ())
-    return make_error (errc::parse, "server profile has no main class");
+  BLB_TRY_ASSIGN (
+      auto profile,
+      net::http_get_parsed (
+          ctx.mirror ().resolve (url),
+          [] (std::string_view body) -> result<meta::version> {
+            BLB_TRY_ASSIGN (auto parsed, meta::parse_version (body));
+            if (parsed.main_class.empty ())
+              return make_error (errc::parse,
+                                 "server profile has no main class");
+            return parsed;
+          },
+          ctx.token));
   BLB_TRY (
       detail::download_libraries (ctx, profile.libraries, "server-libraries"));
   BLB_TRY (download_vanilla (ctx, ctx.layout ().root () / "server.jar"));

@@ -39,6 +39,7 @@ struct planned_file
   std::optional<sha1_digest> sha1;
   std::int64_t size = -1;
   bool executable = false;
+  bool strict_size = true;
 };
 
 struct plan_options

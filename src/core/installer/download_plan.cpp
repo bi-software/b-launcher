@@ -218,8 +218,8 @@ to_download_tasks (std::span<const planned_file> files)
   std::vector<net::download_task> out;
   out.reserve (files.size ());
   for (const auto &file : files)
-    out.push_back (
-        { file.urls, file.target, file.sha1, file.size, file.executable });
+    out.push_back ({ file.urls, file.target, file.sha1, file.size,
+                     file.executable, file.strict_size });
   return out;
 }
 

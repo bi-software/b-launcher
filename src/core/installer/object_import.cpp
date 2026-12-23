@@ -144,7 +144,7 @@ import_local_objects (std::span<const planned_file> files,
             auto st = fs::stat (candidate);
             if (!st.exists || st.is_directory)
               continue;
-            if (file.size >= 0
+            if ((file.strict_size || !file.sha1) && file.size >= 0
                 && st.size != static_cast<std::uint64_t> (file.size))
               continue;
             if (verify_hash && file.sha1)

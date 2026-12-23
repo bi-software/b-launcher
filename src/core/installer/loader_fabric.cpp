@@ -1,6 +1,7 @@
 #include <core/base/format.hpp>
 #include <core/base/log.hpp>
 #include <core/base/strings.hpp>
+#include <core/network/http_client.hpp>
 
 #include "core/installer/loader_impl.hpp"
 
@@ -26,10 +27,18 @@ public:
         = sformat ("{}/{}/versions/loader/{}/{}/profile/json",
                    fabric_meta_root (m_request.type), api,
                    url_encode (ctx.minecraft), url_encode (m_request.version));
-    BLB_TRY_ASSIGN (auto body, fetch_text (ctx, url));
-    BLB_TRY_ASSIGN (m_profile, meta::parse_version (body));
-    if (m_profile.main_class.empty ())
-      return make_error (errc::parse, "loader profile has no main class");
+    BLB_TRY_ASSIGN (
+        m_profile,
+        net::http_get_parsed (
+            ctx.mirror ().resolve (url),
+            [] (std::string_view body) -> result<meta::version> {
+              BLB_TRY_ASSIGN (auto profile, meta::parse_version (body));
+              if (profile.main_class.empty ())
+                return make_error (errc::parse,
+                                   "loader profile has no main class");
+              return profile;
+            },
+            ctx.token));
     s_log.info ("{} {} for {}: {} libraries", loader_name (m_request.type),
                 m_request.version, ctx.minecraft, m_profile.libraries.size ());
     return download_libraries (ctx, m_profile.libraries,

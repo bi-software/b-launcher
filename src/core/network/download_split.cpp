@@ -547,7 +547,8 @@ download_client_impl::splittable (const transfer &t) const
     return false;
   if (t.job)
     return t.job->ranges && !t.job->no_ranges;
-  return t.task->size >= 0 && !rangeless.contains (t.source);
+  return (t.task->strict_size || !t.task->sha1) && t.task->size >= 0
+         && !rangeless.contains (t.source);
 }
 
 split_job *

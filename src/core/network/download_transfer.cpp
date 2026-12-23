@@ -26,7 +26,7 @@ download_client_impl::on_write (char *data, std::size_t size,
   auto n = size * count;
   if (t->job)
     return t->owner->on_segment_write (*t, data, n);
-  if (t->task->size >= 0
+  if ((t->task->strict_size || !t->task->sha1) && t->task->size >= 0
       && t->received + n > static_cast<std::uint64_t> (t->task->size))
     {
       t->write_error = make_error (
@@ -138,7 +138,7 @@ download_client_impl::start (const download_task &task, std::size_t index,
   t->started = std::chrono::steady_clock::now ();
   t->sampled_at = t->started;
   t->buffered
-      = task.size >= 0
+      = (task.strict_size || !task.sha1) && task.size >= 0
         && static_cast<std::size_t> (task.size) <= options.memory_threshold;
   t->hash_inline = !t->buffered && task.sha1.has_value ();
   if (t->buffered)
@@ -190,7 +190,8 @@ std::optional<error>
 download_client_impl::content_error (transfer &t)
 {
   const auto &task = *t.task;
-  if (task.size >= 0 && t.received != static_cast<std::uint64_t> (task.size))
+  if ((task.strict_size || !task.sha1) && task.size >= 0
+      && t.received != static_cast<std::uint64_t> (task.size))
     return make_error (errc::size_mismatch,
                        sformat ("expected {} bytes, got {}", task.size,
                                 t.received));
@@ -220,8 +221,14 @@ download_client_impl::finish_buffered (std::unique_ptr<transfer> t)
     completion done { owned->index, owned->attempt, owned->url,
                       std::nullopt, true,           owned->received };
     done.failure = content_error (*owned);
-    if (!done.failure)
+    if (done.failure)
       {
+        if (task.urls.size () > 1)
+          note_host (owned->url, false);
+      }
+    else
+      {
+        note_host (owned->url, true);
         auto r = ensure_dir (task.target.parent_path ());
         if (r)
           {
@@ -268,7 +275,12 @@ download_client_impl::finish_streamed (std::unique_ptr<transfer> t)
   if (auto r = t->file.close (); !r)
     return fail (*t, std::move (r).err (), false);
   if (auto reason = content_error (*t))
-    return fail (*t, std::move (*reason), true);
+    {
+      if (t->task->urls.size () > 1)
+        note_host (t->url, false);
+      return fail (*t, std::move (*reason), true);
+    }
+  note_host (t->url, true);
   ++io_outstanding;
   auto *raw = t.release ();
   thread_pool::io ().post ([this, raw] {
@@ -313,12 +325,8 @@ download_client_impl::on_done (std::unique_ptr<transfer> t, CURLcode code)
       if (redirected)
         note_host (effective_url, false);
     }
-  else if (code == CURLE_OK)
-    {
-      note_host (t->url, true);
-      if (redirected)
-        note_host (effective_url, true);
-    }
+  else if (code == CURLE_OK && redirected)
+    note_host (effective_url, true);
   if (code != CURLE_OK)
     {
       error reason

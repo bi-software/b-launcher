@@ -59,8 +59,7 @@ fetch_version_manifest (const net::mirror_provider &mirror,
                         cancellation_token token)
 {
   auto urls = mirror.resolve (version_manifest_url);
-  BLB_TRY_ASSIGN (auto body, net::http_get (urls, token));
-  return parse_version_manifest (body);
+  return net::http_get_parsed (urls, parse_version_manifest, token);
 }
 
 }

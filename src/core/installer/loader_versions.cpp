@@ -60,11 +60,16 @@ list_fabric_like (loader_type type, std::string_view mc,
   auto path = type == loader_type::quilt ? "/v3/versions/loader/"
                                          : "/v2/versions/loader/";
   BLB_TRY_ASSIGN (
-      auto body,
-      net::http_get (mirror.resolve (root + path + url_encode (mc)), token));
-  auto doc = detail::json::parse (body, nullptr, false);
-  if (doc.is_discarded () || !doc.is_array ())
-    return make_error (errc::parse, "invalid loader list");
+      auto doc,
+      net::http_get_parsed (
+          mirror.resolve (root + path + url_encode (mc)),
+          [] (std::string_view body) -> result<detail::json> {
+            auto parsed = detail::json::parse (body, nullptr, false);
+            if (parsed.is_discarded () || !parsed.is_array ())
+              return make_error (errc::parse, "invalid loader list");
+            return parsed;
+          },
+          token));
   std::vector<loader_version> out;
   for (const auto &entry : doc)
     {
@@ -95,13 +100,20 @@ list_forge (std::string_view mc, const net::mirror_provider &mirror,
             cancellation_token token)
 {
   BLB_TRY_ASSIGN (
-      auto body, net::http_get (mirror.resolve (
-                                    "https://maven.minecraftforge.net/net/"
-                                    "minecraftforge/forge/maven-metadata.xml"),
-                                token));
+      auto versions,
+      net::http_get_parsed (
+          mirror.resolve ("https://maven.minecraftforge.net/net/"
+                          "minecraftforge/forge/maven-metadata.xml"),
+          [] (std::string_view body) -> result<std::vector<std::string>> {
+            auto list = detail::parse_maven_versions (body);
+            if (list.empty ())
+              return make_error (errc::parse, "invalid forge metadata");
+            return list;
+          },
+          token));
   std::vector<loader_version> out;
   auto prefix = std::string (mc) + "-";
-  for (auto &full : detail::parse_maven_versions (body))
+  for (auto &full : versions)
     {
       if (!full.starts_with (prefix))
         continue;
@@ -133,12 +145,18 @@ list_neoforge (std::string_view mc, const net::mirror_provider &mirror,
   if (mc == "1.20.1")
     {
       BLB_TRY_ASSIGN (
-          auto body, net::http_get (mirror.resolve (
-                                        "https://maven.neoforged.net/releases/"
-                                        "net/neoforged/forge/"
-                                        "maven-metadata.xml"),
-                                    token));
-      for (auto &full : detail::parse_maven_versions (body))
+          auto versions,
+          net::http_get_parsed (
+              mirror.resolve ("https://maven.neoforged.net/releases/"
+                              "net/neoforged/forge/maven-metadata.xml"),
+              [] (std::string_view body) -> result<std::vector<std::string>> {
+                auto list = detail::parse_maven_versions (body);
+                if (list.empty ())
+                  return make_error (errc::parse, "invalid neoforge metadata");
+                return list;
+              },
+              token));
+      for (auto &full : versions)
         {
           if (!full.starts_with ("1.20.1-"))
             continue;
@@ -157,12 +175,18 @@ list_neoforge (std::string_view mc, const net::mirror_provider &mirror,
   else
     {
       BLB_TRY_ASSIGN (
-          auto body, net::http_get (mirror.resolve (
-                                        "https://maven.neoforged.net/releases/"
-                                        "net/neoforged/neoforge/"
-                                        "maven-metadata.xml"),
-                                    token));
-      for (auto &full : detail::parse_maven_versions (body))
+          auto versions,
+          net::http_get_parsed (
+              mirror.resolve ("https://maven.neoforged.net/releases/"
+                              "net/neoforged/neoforge/maven-metadata.xml"),
+              [] (std::string_view body) -> result<std::vector<std::string>> {
+                auto list = detail::parse_maven_versions (body);
+                if (list.empty ())
+                  return make_error (errc::parse, "invalid neoforge metadata");
+                return list;
+              },
+              token));
+      for (auto &full : versions)
         {
           if (detail::neoforge_minecraft (full) != mc)
             continue;
@@ -228,13 +252,16 @@ list_liteloader (std::string_view mc, const net::mirror_provider &mirror,
                  cancellation_token token)
 {
   BLB_TRY_ASSIGN (
-      auto body,
-      net::http_get (mirror.resolve ("http://dl.liteloader.com/versions/"
-                                     "versions.json"),
-                     token));
-  auto doc = detail::json::parse (body, nullptr, false);
-  if (doc.is_discarded () || !doc.is_object ())
-    return make_error (errc::parse, "invalid liteloader list");
+      auto doc,
+      net::http_get_parsed (
+          mirror.resolve ("http://dl.liteloader.com/versions/versions.json"),
+          [] (std::string_view body) -> result<detail::json> {
+            auto parsed = detail::json::parse (body, nullptr, false);
+            if (parsed.is_discarded () || !parsed.is_object ())
+              return make_error (errc::parse, "invalid liteloader list");
+            return parsed;
+          },
+          token));
   std::vector<loader_version> out;
   auto versions = doc.find ("versions");
   if (versions == doc.end () || !versions->is_object ())
@@ -313,10 +340,17 @@ list_mod (loader_type type, std::string_view mc,
       "&loaders={}",
       modrinth_slug (type), url_encode (sformat ("[\"{}\"]", mc)),
       url_encode (sformat ("[\"{}\"]", modrinth_loader (type))));
-  BLB_TRY_ASSIGN (auto body, net::http_get (mirror.resolve (url), token));
-  auto doc = detail::json::parse (body, nullptr, false);
-  if (doc.is_discarded () || !doc.is_array ())
-    return make_error (errc::parse, "invalid modrinth response");
+  BLB_TRY_ASSIGN (
+      auto doc,
+      net::http_get_parsed (
+          mirror.resolve (url),
+          [] (std::string_view body) -> result<detail::json> {
+            auto parsed = detail::json::parse (body, nullptr, false);
+            if (parsed.is_discarded () || !parsed.is_array ())
+              return make_error (errc::parse, "invalid modrinth response");
+            return parsed;
+          },
+          token));
   std::vector<loader_version> out;
   for (const auto &entry : doc)
     {

@@ -165,14 +165,25 @@ game_installer::fetch_version_json (std::string_view id,
       if (digest && (!expected || *digest == *expected))
         return meta::load_version (m_impl->layout, id);
     }
-  BLB_TRY_ASSIGN (auto body,
-                  net::http_get (mirror ().resolve (entry->url), token));
-  if (expected && sha1::digest (body) != *expected)
-    return make_error (errc::checksum_mismatch,
-                       sformat ("version json '{}' sha1 mismatch", id));
-  BLB_TRY_ASSIGN (auto parsed, meta::parse_version (body));
+  std::optional<meta::version> parsed;
+  BLB_TRY_ASSIGN (
+      auto body,
+      net::http_get (
+          mirror ().resolve (entry->url),
+          [&] (std::string_view text) -> result<void> {
+            if (expected && sha1::digest (text) != *expected)
+              return make_error (errc::checksum_mismatch,
+                                 sformat ("version json '{}' sha1 mismatch",
+                                          id));
+            auto v = meta::parse_version (text);
+            if (!v)
+              return std::move (v).err ();
+            parsed = std::move (*v);
+            return ok ();
+          },
+          token));
   BLB_TRY (fs::write_file_atomic (file, body));
-  return parsed;
+  return std::move (*parsed);
 }
 
 result<completion_report>

@@ -474,16 +474,19 @@ lookup_modrinth (std::span<const std::string> sha1s,
       json chunk = json::array ();
       for (std::size_t i = start; i < std::min (ids.size (), start + 200); ++i)
         chunk.push_back (ids[i]);
-      auto body = net::http_get (
+      auto doc = net::http_get_parsed (
           mirror.resolve (sformat ("{}/projects?ids={}", modrinth_api,
                                    url_encode (chunk.dump ()))),
+          [] (std::string_view body) -> result<json> {
+            auto parsed = json::parse (body, nullptr, false);
+            if (!parsed.is_array ())
+              return make_error (errc::parse, "invalid modrinth projects");
+            return parsed;
+          },
           token);
-      if (!body)
+      if (!doc)
         continue;
-      auto doc = json::parse (*body, nullptr, false);
-      if (!doc.is_array ())
-        continue;
-      for (const auto &p : doc)
+      for (const auto &p : *doc)
         for (const auto &hash : by_project[json_text (p, "id")])
           {
             out[hash].client_side = json_text (p, "client_side");
