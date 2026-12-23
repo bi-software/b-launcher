@@ -101,6 +101,7 @@ namespace MainWindow {
             std::string dragFolder;
             float dragFolderGrab = 0.0f;
             std::string landFolder;
+            bool folderCancelSwallow = false;
             std::vector<std::string> arrangeFolders;
 
             int framesCounted = 0;
@@ -630,8 +631,12 @@ namespace MainWindow {
             void carryFolder(const std::vector<FolderRow>& rows, int from, int to, float viewH) {
                 int last = (int) rows.size() - 1;
                 const Instances::Source& dragged = Instances::sources()[rows[(size_t) from].index];
-                float y = UiRender::clamp(NewUi::mouseY - dragFolderGrab, rows[0].top - 6.0f,
-                                          rows[(size_t) last].top + 6.0f);
+                float height = rows[(size_t) from].height;
+                float maxTop = rows[(size_t) last].top;
+                if (from < last) {
+                    maxTop = std::max(maxTop, maxTop + rows[(size_t) last].height - height);
+                }
+                float y = UiRender::clamp(NewUi::mouseY - dragFolderGrab, rows[0].top - 6.0f, maxTop + 6.0f);
                 UiState::put("sidebar#lift", 1.0f);
                 UiRender::scissor(0, listTop, sideW, viewH);
                 raisedBox(ITEM_X, y, listW, GROUP_H, 1.0f);
@@ -643,8 +648,10 @@ namespace MainWindow {
                 }
                 if (cancel) {
                     to = from;
+                    if (NewUi::mouseDown) {
+                        folderCancelSwallow = true;
+                    }
                 }
-                float height = rows[(size_t) from].height;
                 // Where the header's top ends up once the order changes. Moving it down past folders of other heights
                 // puts it lower than the slot it was dropped on by the difference between the two heights.
                 float landed = rows[(size_t) to].top;
@@ -1051,7 +1058,7 @@ namespace MainWindow {
                         // folds or unfolds it.
                         if (holdMoved) {
                             dragFolder = holdKey;
-                            dragFolderGrab = NewUi::mouseY - folders[f].top;
+                            dragFolderGrab = std::clamp(holdY - folders[f].top, 0.0f, GROUP_H);
                             holdKey.clear();
                             lifting = false;
                             landFolder.clear();
@@ -1112,7 +1119,7 @@ namespace MainWindow {
                 bool headerBlocked = !NewUi::rawHit(0, std::max(listTop, top), sideW,
                                                     std::min(listBottom, top + GROUP_H) - std::max(listTop, top));
                 groupHeader(source, folder.count, top, opens[folder.index],
-                            headerBlocked || dragging || folderDragging);
+                            headerBlocked || dragging || folderDragging || folderCancelSwallow);
                 UiRender::unscissor();
                 float rowTop = top + GROUP_H;
 
@@ -1189,6 +1196,9 @@ namespace MainWindow {
             }
             if (folderDragging && fromFolder < 0) {
                 dragFolder.clear();
+            }
+            if (folderCancelSwallow && !NewUi::mouseDown) {
+                folderCancelSwallow = false;
             }
             if (!arrangeFolders.empty()) {
                 Instances::arrangeSources(arrangeFolders);
