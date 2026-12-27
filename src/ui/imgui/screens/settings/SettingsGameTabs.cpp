@@ -8,6 +8,7 @@
 #include "ui/imgui/screens/shell/Textures.h"
 #include "app/instances/Covers.h"
 #include "app/instances/Instances.h"
+#include "app/instances/ResourceReuse.h"
 #include "app/launch/AskAi.h"
 #include "app/launch/Crashes.h"
 #include "app/launch/GameOptions.h"
@@ -84,6 +85,34 @@ namespace SettingsScreen::detail {
                                  refreshX, y + 6.0f, blocked)) {
                 Instances::refresh();
             }
+        }
+
+        void reuseRows(float y, bool blocked) {
+            Page::label(std::string(I18n::tr("reuse.link_mods")), y);
+            toggle("settings#modHardLinks", ResourceReuse::linkMods, ResourceReuse::setLinkMods, y,
+                   blocked || ResourceReuse::busy());
+            y += Page::ROW_H;
+            Page::label(std::string(I18n::tr("reuse.warning")), y);
+            y += Page::ROW_H;
+            const std::string action = ResourceReuse::actionLabel();
+            const float width = Page::buttonWidth(action, 0xf0c1);
+            float x = Page::controlRight() - width;
+            const bool confirm = ResourceReuse::awaitingConfirmation();
+            if (Page::button("settings#reuse", action, x, y + Page::FIELD_Y, width, confirm,
+                             blocked || ResourceReuse::busy(), 0xf0c1)) {
+                ResourceReuse::act();
+            }
+            if (confirm) {
+                const std::string cancel(I18n::tr("common.cancel"));
+                const float cancelW = Page::buttonWidth(cancel, 0xf00d);
+                x -= cancelW + 8.0f;
+                if (Page::button("settings#cancelReuse", cancel, x, y + Page::FIELD_Y, cancelW, false, blocked,
+                                 0xf00d)) ResourceReuse::cancel();
+            }
+            float left = mainX() + 16.0f;
+            UiRender::textY(UiFont::fitEnd(ResourceReuse::status(), UiFont::MEDIUM, UiWidgets::TEXT_CONTROL,
+                                           std::max(0.0f, x - left - 8.0f)),
+                            left, y, Page::ROW_H, UiTheme::textMuted(), UiFont::MEDIUM, UiWidgets::TEXT_CONTROL);
         }
 
         void launchRows(float y, bool blocked) {
@@ -637,7 +666,7 @@ namespace SettingsScreen::detail {
         const int instanceCount = 3;
 #endif
         const int foundCount = (int) DiskScan::status().folders.size();
-        float contentH = Page::CAPTION_H + instanceCount * Page::ROW_H;
+        float contentH = 2 * Page::CAPTION_H + (instanceCount + 3) * Page::ROW_H + Page::GAP;
         if (foundCount > 0) {
             contentH += Page::GAP + Page::CAPTION_H + foundCount * Page::ROW_H;
         }
@@ -655,6 +684,13 @@ namespace SettingsScreen::detail {
 #endif
         }
         y += Page::CAPTION_H + instanceCount * Page::ROW_H + Page::GAP;
+
+        if (Page::shown(y, Page::CAPTION_H + 3 * Page::ROW_H)) {
+            Page::caption(std::string(I18n::tr("reuse.title")), y);
+            Page::card(y + Page::CAPTION_H, 3);
+            reuseRows(y + Page::CAPTION_H, blocked);
+        }
+        y += Page::CAPTION_H + 3 * Page::ROW_H + Page::GAP;
 
         if (foundCount > 0 && Page::shown(y, Page::CAPTION_H + foundCount * Page::ROW_H)) {
             Page::caption(std::string(I18n::tr("ui.settings.game.folders.section.found")), y);

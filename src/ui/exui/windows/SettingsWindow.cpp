@@ -9,6 +9,7 @@
 #include "app/downloads/DownloadSources.h"
 #include "app/downloads/ModNames.h"
 #include "app/instances/Instances.h"
+#include "app/instances/ResourceReuse.h"
 #include "app/launch/AskAi.h"
 #include "app/launch/Crashes.h"
 #include "app/launch/GameOptions.h"
@@ -93,6 +94,7 @@ namespace ForgottenMelody {
             ISOLATION_LABEL,
             ISOLATION,
             INHERIT,
+            REUSE_GROUP, MOD_LINKS, REUSE_WARNING, REUSE_STATUS, REUSE_ACTION, REUSE_CANCEL,
             COUNT_LABEL,
             COUNT,
             REFRESH,
@@ -364,6 +366,11 @@ namespace ForgottenMelody {
                 // Game Settings
                 {INSTANCES, I18n::key("ui.shell.compact.instances")},
                 {ISOLATION_LABEL, I18n::key("ui.settings.game.folders.isolation")},
+                {REUSE_GROUP, I18n::key("reuse.title")},
+                {MOD_LINKS, I18n::key("reuse.link_mods")},
+                {REUSE_WARNING, I18n::key("reuse.warning")},
+                {REUSE_ACTION, I18n::key("reuse.scan")},
+                {REUSE_CANCEL, I18n::key("common.cancel")},
                 {INHERIT, I18n::key("ui.settings.game.folders.inherit_vanilla")},
                 {COUNT_LABEL, I18n::key("ui.settings.game.folders.instance_list")},
                 {REFRESH, I18n::key("ui.settings.game.folders.refresh")},
@@ -698,6 +705,12 @@ namespace ForgottenMelody {
                         {ISOLATION_LABEL, ControlKind::Label},
                         {ISOLATION, ControlKind::Combo},
                         {INHERIT, ControlKind::Check},
+                        {REUSE_GROUP, ControlKind::Group},
+                        {MOD_LINKS, ControlKind::Check},
+                        {REUSE_WARNING, ControlKind::Label},
+                        {REUSE_STATUS, ControlKind::Label},
+                        {REUSE_ACTION, ControlKind::Button},
+                        {REUSE_CANCEL, ControlKind::Button},
                         {COUNT_LABEL, ControlKind::Label},
                         {COUNT, ControlKind::Label},
                         {REFRESH, ControlKind::Button},
@@ -909,6 +922,7 @@ namespace ForgottenMelody {
                           LOGS, DISCORD_RPC, CRASH_UPLOAD, ASK_AI_LABEL, ASK_AI, PRE_LAUNCH_LABEL, PRE_LAUNCH});
                 MoveInto(pages.at(FOLDERS_PAGE)->GetContent(),
                          {INSTANCES, ISOLATION_LABEL, ISOLATION, INHERIT, COUNT_LABEL, COUNT, REFRESH, MANAGE,
+                          REUSE_GROUP, MOD_LINKS, REUSE_WARNING, REUSE_STATUS, REUSE_ACTION, REUSE_CANCEL,
                           SCAN_GROUP, FOLDERS_DRIVES_BTN, FOLDERS_SCAN_BTN, FOLDERS_SCAN_NOTE, FOLDERS_SCAN_BAR,
                           FOLDERS_FOUND_LIST, FOLDERS_ADD_FOUND});
                 MoveInto(pages.at(OPTIONS_PAGE)->GetContent(),
@@ -1119,6 +1133,9 @@ namespace ForgottenMelody {
                 }
                 switch (id) {
                     case REFRESH: Instances::refresh(); break;
+                    case MOD_LINKS: ResourceReuse::setLinkMods(Checked(MOD_LINKS)); break;
+                    case REUSE_ACTION: ResourceReuse::act(); break;
+                    case REUSE_CANCEL: ResourceReuse::cancel(); break;
                     case MANAGE:
                     case OPEN_WORKBENCH: showInstances(GetHwnd()); break;
                     case FOLDERS_DRIVES_BTN:
@@ -1665,6 +1682,12 @@ namespace ForgottenMelody {
                                                                            10, refreshW + 10 + manageW)},
                                                                   lw),
                                                   }),
+                                        formGroup(REUSE_GROUP, {
+                                            toggle(MOD_LINKS, 350),
+                                            cell(REUSE_WARNING, 26),
+                                            Layout::Row({cell(REUSE_STATUS, 0, 26), cell(REUSE_CANCEL, 72),
+                                                         cell(REUSE_ACTION, 132)}, 8, 28),
+                                        }),
                                         formGroup(SCAN_GROUP, std::move(scanRows))},
                                        15));
             }
@@ -2021,6 +2044,12 @@ namespace ForgottenMelody {
                                                            : I18n::key("ui.downloads.instance.count_other"),
                                                 count));
                 FindControl(REFRESH)->SetEnabled(!Instances::loading());
+                SetChecked(MOD_LINKS, ResourceReuse::linkMods());
+                FindControl(MOD_LINKS)->SetEnabled(!ResourceReuse::busy());
+                FindControl(REUSE_ACTION)->SetEnabled(!ResourceReuse::busy());
+                FindControl(REUSE_CANCEL)->SetEnabled(ResourceReuse::awaitingConfirmation());
+                UpdateText(REUSE_ACTION, Platform::widen(ResourceReuse::actionLabel()));
+                UpdateText(REUSE_STATUS, Platform::widen(ResourceReuse::status()));
                 SetChecked(CRASH_UPLOAD, Crashes::autoUpload());
             }
 

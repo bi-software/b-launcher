@@ -28,6 +28,8 @@ struct download_task
   // When false and `sha1` is set, `size` is treated as a progress estimate
   // rather than a hard failure/truncation limit.
   bool strict_size = true;
+  // Mod manager transactions stage files outside the final mods directory.
+  bool staged_mod = false;
 };
 
 struct download_options

@@ -10,6 +10,7 @@
   python3,
   curl,
   zlib,
+  sqlite,
   minizip-ng,
   reproc,
   nlohmann_json,
@@ -76,6 +77,7 @@ stdenv.mkDerivation (finalAttrs: {
   buildInputs = [
     curl
     zlib
+    sqlite
     minizip-ng
     reproc
     nlohmann_json

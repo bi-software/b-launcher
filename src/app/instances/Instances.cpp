@@ -1,4 +1,5 @@
 #include "app/instances/Instances.h"
+#include "app/instances/ResourceReuse.h"
 #include "app/instances/FolderOrder.h"
 #include "app/instances/Installer.h"
 #include "app/system/Config.h"
@@ -178,10 +179,16 @@ namespace Instances {
                     folders.push_back(source.root);
                 }
             }
+            ResourceReuse::folders(folders);
             if (folders == watch.folders() && !watch.needsRestart()) {
                 return;
             }
             watch.start(folders, [](const std::filesystem::path& folder, const std::wstring& path, bool moved) {
+                if (path.empty() || path.starts_with(L"mods/") || path.starts_with(L"mods\\") ||
+                    path.find(L"/mods/") != std::wstring::npos || path.find(L"\\mods\\") != std::wstring::npos ||
+                    path.ends_with(L"/mods") || path.ends_with(L"\\mods")) {
+                    ResourceReuse::changed();
+                }
                 std::optional<std::wstring> version = touched(path, moved);
                 if (!version) {
                     return;
@@ -974,6 +981,7 @@ namespace Instances {
     void poll() {
         syncSourceLabels();
         finished.poll();
+        ResourceReuse::poll();
         Clock::time_point now = Clock::now();
         for (auto it = pendingSaves.begin(); it != pendingSaves.end();) {
             double delay = it->second.failed ? 2.0 : SAVE_DELAY;
@@ -1071,6 +1079,7 @@ namespace Instances {
 
     void shutdown() {
         watch.stop();
+        ResourceReuse::shutdown();
         flushSaves();
         {
             std::lock_guard<std::mutex> guard(jobLock);
@@ -1363,6 +1372,7 @@ namespace Instances {
             return;
         }
         roots.erase(found);
+        follow();
         hiddenKeys.erase(key);
         savePrefs();
         if (arranged.erase(key) != 0) {

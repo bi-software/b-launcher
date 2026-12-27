@@ -3,6 +3,7 @@
 #include <core/base/hash.hpp>
 #include <core/base/strings.hpp>
 #include <core/network/download_client.hpp>
+#include <core/installer/resource_index.hpp>
 
 #include "core/network/download_client_impl.hpp"
 
@@ -299,6 +300,30 @@ download_client_impl::run (std::span<const download_task> tasks,
     owned[index] = false;
   };
 
+  // Resolve local hits before starting curl so disk I/O cannot stall live transfers.
+  auto &resources = install::resource_index::shared ();
+  std::erase_if (pending, [&] (const auto &entry) {
+    auto i = entry.first;
+    const auto &task = tasks[i];
+    if (!task.sha1 || token.is_cancelled ()
+        || (!task.staged_mod && !install::resource_index::is_mod (task.target))
+        || !claim (i))
+      return false;
+    bool reused = resources.reuse_mod (task.target, *task.sha1,
+                                       task.strict_size ? task.size : -1, token);
+    release (i);
+    if (!reused)
+      return false;
+    ++report.succeeded;
+    if (progress)
+      {
+        if (task.size > 0)
+          progress->add_done (static_cast<std::uint64_t> (task.size));
+        progress->item_done ();
+      }
+    return true;
+  });
+
   for (;;)
     {
       std::vector<completion> done;
@@ -311,6 +336,8 @@ download_client_impl::run (std::span<const download_task> tasks,
           const auto &task = tasks[c.index];
           if (!c.failure)
             {
+              if (task.sha1 && !task.staged_mod)
+                resources.remember (task.target, *task.sha1);
               release (c.index);
               ++report.succeeded;
               report.bytes += c.bytes;

@@ -4,7 +4,9 @@
 #include <core/base/platform.hpp>
 #include <core/base/strings.hpp>
 #include <core/installer/object_import.hpp>
+#include <core/installer/resource_index.hpp>
 
+#include <algorithm>
 #include <atomic>
 #include <mutex>
 #include <utility>
@@ -108,6 +110,14 @@ import_local_objects (std::span<const planned_file> files,
       if (!same_path (source, target_root))
         roots.push_back (source);
     }
+  auto asset_roots = roots;
+  for (const auto &root : resource_index::shared ().roots ())
+    if (!same_path (root, target_root)
+        && std::none_of (asset_roots.begin (), asset_roots.end (),
+                         [&] (const auto &r) { return same_path (root, r); }))
+      asset_roots.push_back (root);
+  std::stable_partition (asset_roots.begin (), asset_roots.end (),
+                         [&] (const auto &r) { return fs::same_volume (target_root, r); });
   std::vector<char> done (missing.size (), 0);
   std::atomic<std::size_t> linked { 0 };
   std::atomic<std::size_t> copied { 0 };
@@ -118,10 +128,24 @@ import_local_objects (std::span<const planned_file> files,
         if (token.is_cancelled ())
           return;
         const auto &file = files[missing[k]];
-        if (file.relative.empty ())
+        // Mod downloads use the content index, including the user's copy/link
+        // policy. Never accept a same-path JAR on size alone.
+        if (file.relative.empty () || resource_index::is_mod (file.target))
           return;
+        const bool index = file.kind == file_kind::asset_index && file.sha1;
+        const bool asset = file.kind == file_kind::asset || index;
         auto take = [&] (const std::filesystem::path &candidate,
                          std::uint64_t size) {
+          // An index is named by version and may later be rewritten by another launcher.
+          if (index)
+            {
+              if (!fs::copy_file (candidate, file.target))
+                return false;
+              ++copied;
+              bytes += size;
+              done[k] = 1;
+              return true;
+            }
           auto result = fs::link_or_copy (candidate, file.target);
           if (!result)
             {
@@ -138,18 +162,20 @@ import_local_objects (std::span<const planned_file> files,
           return true;
         };
         auto relative = path_from_utf8 (file.relative);
-        for (const auto &source : roots)
+        for (const auto &source : (asset ? asset_roots : roots))
           {
+            if (token.is_cancelled ())
+              return;
             auto candidate = source / relative;
             auto st = fs::stat (candidate);
-            if (!st.exists || st.is_directory)
+            if (!st.exists || st.is_directory || (asset && st.is_link))
               continue;
             if ((file.strict_size || !file.sha1) && file.size >= 0
                 && st.size != static_cast<std::uint64_t> (file.size))
               continue;
-            if (verify_hash && file.sha1)
+            if ((verify_hash || asset) && file.sha1)
               {
-                auto digest = sha1_file (candidate);
+                auto digest = sha1_file (candidate, token);
                 if (!digest || *digest != *file.sha1)
                   continue;
               }
