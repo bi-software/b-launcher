@@ -18,10 +18,10 @@
 #include <core/base/json.hpp>
 #include <core/base/progress.hpp>
 #include <core/base/strings.hpp>
+#include <core/installer/resource_index.hpp>
 #include <core/modpack/modpack_impl.hpp>
 #include <core/modpack/mods.hpp>
 #include <core/network/download_client.hpp>
-#include <core/installer/resource_index.hpp>
 #include <core/network/http_client.hpp>
 
 #include <nlohmann/json.hpp>

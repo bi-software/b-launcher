@@ -1,4 +1,5 @@
 #include "app/instances/ResourceReuse.h"
+#include "app/system/AsyncTasks.h"
 #include "app/system/Config.h"
 #include "app/system/Platform.h"
 
@@ -8,7 +9,8 @@
 
 #include <atomic>
 #include <chrono>
-#include <future>
+#include <cstdio>
+#include <iterator>
 #include <utility>
 
 namespace ResourceReuse {
@@ -16,37 +18,80 @@ namespace ResourceReuse {
         namespace blb = b_launcher_base;
         using Clock = std::chrono::steady_clock;
         using Index = blb::install::resource_index;
-        enum class Job { Refresh, Preview, Optimize };
-        struct Result {
-            blb::install::reuse_preview preview;
-            size_t linked = 0, skipped = 0;
-        };
+        enum class Job { Idle, Refresh, Preview, Optimize };
 
-        std::atomic<bool> dirty{false};
+        std::atomic<bool> dirtyMods{false};
+        std::atomic<bool> dirtyAssets{false};
         Clock::time_point due = Clock::time_point::max();
-        std::future<Result> worker;
+        AsyncTasks tasks;
         blb::cancellation_source stop;
-        Job current = Job::Refresh;
+        Job current = Job::Idle;
         blb::install::reuse_preview plan;
-        std::string message;
+        I18n::key_id message;
+        size_t linked = 0, skipped = 0;
+
+        std::string sizeLabel(uint64_t bytes) {
+            constexpr const char* units[] = {"B", "KiB", "MiB", "GiB", "TiB"};
+            double value = static_cast<double>(bytes);
+            size_t unit = 0;
+            while (value >= 1024.0 && unit + 1 < std::size(units)) {
+                value /= 1024.0;
+                ++unit;
+            }
+            char text[48];
+            std::snprintf(text, sizeof(text), unit == 0 ? "%.0f %s" : "%.1f %s", value, units[unit]);
+            return text;
+        }
+
+        void failed() {
+            current = Job::Idle;
+            message = I18n::key("reuse.failed");
+        }
 
         void start(Job job) {
             current = job;
             stop = blb::cancellation_source();
-            // Use one database for every game directory registered in this launcher.
-            auto cache = Platform::cacheDirectory();
-            if (cache.empty()) cache = Platform::userDirectory() / ".blb-cache";
-            worker = std::async(std::launch::async,
-                    [job, db = cache / "resources.sqlite", token = stop.token(), items = std::exchange(plan, {})] {
-                        Result out;
-                        if (job == Job::Optimize) {
-                            out.linked = Index::shared().optimize(items, token);
-                            out.skipped = items.duplicates.size() - out.linked;
-                        } else {
-                            out.preview = Index::shared().scan(db, job == Job::Preview, token);
-                        }
-                        return out;
-                    });
+            try {
+                tasks.run(
+                        [job, token = stop.token(),
+                         items = std::exchange(plan, {})](blb::cancellation_token) -> AsyncTasks::Continuation {
+                            auto& index = Index::shared();
+                            if (job == Job::Optimize) {
+                                size_t count = index.optimize(items, token);
+                                return [count, total = items.duplicates.size()] {
+                                    current = Job::Idle;
+                                    linked = count;
+                                    skipped = total - count;
+                                    message = I18n::key("reuse.done");
+                                    due = Clock::now();
+                                };
+                            }
+
+                            auto cache = Platform::cacheDirectory();
+                            if (cache.empty()) cache = Platform::userDirectory() / ".blb-cache";
+                            auto result = index.scan(cache / "resources.sqlite", job == Job::Preview, token);
+                            return [job, token, result = std::move(result)]() mutable {
+                                current = Job::Idle;
+                                if (job == Job::Preview && !token.is_cancelled()) {
+                                    plan = std::move(result);
+                                    if (plan.duplicates.empty()) message = I18n::key("reuse.none");
+                                }
+                            };
+                        },
+                        [](const std::string&) { return failed; });
+            } catch (const std::exception&) {
+                failed();
+            }
+        }
+
+        void handleChanges() {
+            bool mods = dirtyMods.exchange(false);
+            bool assets = dirtyAssets.exchange(false);
+            if (mods) due = Clock::now() + std::chrono::seconds(1);
+            if ((assets || (mods && linkMods())) && (current == Job::Preview || awaitingConfirmation())) {
+                cancel();
+                message = I18n::key("reuse.changed");
+            }
         }
     }
 
@@ -55,47 +100,38 @@ namespace ResourceReuse {
     }
 
     void folders(std::vector<std::filesystem::path> roots) {
-        auto previous = Index::shared().roots();
-        Index::shared().configure(std::move(roots), blb::json_bool(Config::data(), "modHardLinks"));
-        if (previous != Index::shared().roots()) cancel();
+        auto& index = Index::shared();
+        auto previous = index.roots();
+        index.configure(std::move(roots), blb::json_bool(Config::data(), "modHardLinks"));
+        if (previous == index.roots()) return;
+        cancel();
         due = Clock::now();
     }
 
     void setLinkMods(bool enabled) {
-        if (busy()) return;
+        if (busy() || linkMods() == enabled) return;
         cancel();
         Config::data()["modHardLinks"] = enabled;
-        Config::save();
+        if (!Config::save()) {
+            Config::data()["modHardLinks"] = linkMods();
+            message = I18n::key("reuse.save_failed");
+            return;
+        }
         Index::shared().configure(Index::shared().roots(), enabled);
     }
 
-    void changed() {
-        dirty = true;
+    void modsChanged() {
+        dirtyMods = true;
+    }
+
+    void assetsChanged() {
+        dirtyAssets = true;
     }
 
     void poll() {
-        if (dirty.exchange(false)) {
-            // A previous preview describes a different set of files.
-            if (awaitingConfirmation()) cancel();
-            due = Clock::now() + std::chrono::seconds(1);
-        }
-        if (worker.valid() && worker.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
-            try {
-                auto result = worker.get();
-                if (!stop.is_cancelled()) {
-                    if (current == Job::Preview) {
-                        plan = std::move(result.preview);
-                        if (plan.duplicates.empty()) message = I18n::tr("reuse.none");
-                    } else if (current == Job::Optimize) {
-                        message = I18n::trf("reuse.done", result.linked, result.skipped);
-                        due = Clock::now();
-                    }
-                }
-            } catch (const std::exception&) {
-                message = I18n::tr("reuse.failed");
-            }
-        }
-        if (!worker.valid() && !awaitingConfirmation() && Clock::now() >= due) {
+        handleChanges();
+        tasks.poll();
+        if (!busy() && !awaitingConfirmation() && Clock::now() >= due) {
             due = Clock::time_point::max();
             start(Job::Refresh);
         }
@@ -103,24 +139,32 @@ namespace ResourceReuse {
 
     void shutdown() {
         stop.cancel();
-        if (worker.valid()) worker.wait();
+        tasks.stop();
     }
 
     bool busy() {
-        return worker.valid();
+        return current != Job::Idle;
     }
 
     bool awaitingConfirmation() {
         return !plan.duplicates.empty();
     }
 
+    bool canCancel() {
+        return awaitingConfirmation() ||
+                ((current == Job::Preview || current == Job::Optimize) && !stop.is_cancelled());
+    }
+
     std::string status() {
-        if (busy()) return std::string(I18n::tr(current == Job::Optimize ? I18n::key("reuse.optimizing")
-                                                                       : I18n::key("reuse.scanning")));
+        if (busy() && stop.is_cancelled()) return std::string(I18n::tr("common.cancelling"));
+        if (busy())
+            return std::string(
+                    I18n::tr(current == Job::Optimize ? I18n::key("reuse.optimizing") : I18n::key("reuse.scanning")));
         if (awaitingConfirmation()) {
-            return I18n::trf("reuse.preview", plan.duplicates.size(), (plan.bytes + 1023) / 1024);
+            return I18n::trf("reuse.preview", plan.duplicates.size(), sizeLabel(plan.bytes));
         }
-        if (!message.empty()) return message;
+        if (message == I18n::key("reuse.done")) return I18n::trf(message, linked, skipped);
+        if (message) return std::string(I18n::tr(message));
         return std::string(I18n::tr(linkMods() ? I18n::key("reuse.both") : I18n::key("reuse.assets")));
     }
 
@@ -130,13 +174,16 @@ namespace ResourceReuse {
 
     void act() {
         if (busy()) return;
-        message.clear();
-        start(awaitingConfirmation() ? Job::Optimize : Job::Preview);
+        const bool confirm = awaitingConfirmation();
+        handleChanges();
+        if (confirm && !awaitingConfirmation()) return;
+        message = {};
+        start(confirm ? Job::Optimize : Job::Preview);
     }
 
     void cancel() {
         stop.cancel();
         plan = {};
-        message.clear();
+        message = {};
     }
 }

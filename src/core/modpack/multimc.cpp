@@ -2,6 +2,7 @@
 #include <core/base/fs.hpp>
 #include <core/base/json.hpp>
 #include <core/base/strings.hpp>
+#include <core/installer/resource_index.hpp>
 #include <core/installer/task_graph.hpp>
 #include <core/instance/instance_manager.hpp>
 #include <core/network/http_client.hpp>
@@ -124,7 +125,9 @@ copy_game_folder (const path &source, const path &target, std::string_view id,
         }
       else if (!ec && it->is_regular_file (ec))
         {
-          BLB_TRY (fs::copy_file (file, target / path_from_utf8 (name)));
+          auto dest = target / path_from_utf8 (name);
+          BLB_TRY (fs::copy_file (file, dest));
+          install::resource_index::shared ().extracted_mod (dest, token);
           progress.item_done ();
           progress.report ();
         }
@@ -562,13 +565,13 @@ copy_multimc_game (const path &source, const pack_manifest &manifest,
         if (!fs::safe_relative (relative)
             || !is_game_path (relative, lower_id))
           return true;
-        if (auto extracted
-            = reader.extract_current (target / path_from_utf8 (relative));
-            !extracted)
+        auto dest = target / path_from_utf8 (relative);
+        if (auto extracted = reader.extract_current (dest); !extracted)
           {
             failure = std::move (extracted).err ();
             return false;
           }
+        install::resource_index::shared ().extracted_mod (dest, token);
         progress.item_done ();
         progress.report ();
         return true;

@@ -7,6 +7,7 @@
 #include <core/base/fs.hpp>
 #include <core/base/i18n.hpp>
 #include <core/base/strings.hpp>
+#include <core/installer/resource_index.hpp>
 
 #include <algorithm>
 #include <utility>
@@ -280,7 +281,8 @@ namespace Mods {
                     copied++;
                     continue;
                 }
-                auto copiedFile = blb::fs::copy_file(file, destination);
+                auto copiedFile = mods ? blb::install::resource_index::shared().copy_mod(file, destination)
+                                       : blb::fs::copy_file(file, destination);
                 if (!copiedFile) {
                     problem = I18n::trf("common.key_value", blb::path_to_utf8(file.filename()),
                                         copiedFile.err().message);

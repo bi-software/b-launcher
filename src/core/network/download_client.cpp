@@ -2,8 +2,8 @@
 #include <core/base/fs.hpp>
 #include <core/base/hash.hpp>
 #include <core/base/strings.hpp>
-#include <core/network/download_client.hpp>
 #include <core/installer/resource_index.hpp>
+#include <core/network/download_client.hpp>
 
 #include "core/network/download_client_impl.hpp"
 
@@ -237,12 +237,6 @@ download_client_impl::run (std::span<const download_task> tasks,
   std::vector<std::size_t> order;
   for (std::size_t i = 0; i < tasks.size (); ++i)
     {
-      if (tasks[i].urls.empty ())
-        {
-          report.failures.push_back (
-              { i, {}, make_error (errc::invalid_argument, "no url") });
-          continue;
-        }
       order.push_back (i);
       if (progress)
         progress->add_total (tasks[i].size > 0
@@ -300,27 +294,42 @@ download_client_impl::run (std::span<const download_task> tasks,
     owned[index] = false;
   };
 
-  // Resolve local hits before starting curl so disk I/O cannot stall live transfers.
-  auto &resources = install::resource_index::shared ();
-  std::erase_if (pending, [&] (const auto &entry) {
-    auto i = entry.first;
-    const auto &task = tasks[i];
-    if (!task.sha1 || token.is_cancelled ()
-        || (!task.staged_mod && !install::resource_index::is_mod (task.target))
-        || !claim (i))
-      return false;
-    bool reused = resources.reuse_mod (task.target, *task.sha1,
-                                       task.strict_size ? task.size : -1, token);
-    release (i);
-    if (!reused)
-      return false;
+  auto local_success = [&] (const download_task &task) {
     ++report.succeeded;
+    ++report.reused;
     if (progress)
       {
         if (task.size > 0)
           progress->add_done (static_cast<std::uint64_t> (task.size));
         progress->item_done ();
+        progress->report ();
       }
+  };
+
+  // Resolve local hits before starting curl so disk I/O cannot stall live transfers.
+  auto &resources = install::resource_index::shared ();
+  std::erase_if (pending, [&] (const auto &entry) {
+    auto i = entry.first;
+    const auto &task = tasks[i];
+    if (token.is_cancelled ())
+      return false;
+    if (task.sha1 && !task.executable
+        && (task.staged_mod || install::resource_index::is_mod (task.target))
+        && claim (i))
+      {
+        bool reused = resources.reuse_mod (
+            task.target, *task.sha1, task.strict_size ? task.size : -1, token);
+        release (i);
+        if (reused)
+          {
+            local_success (task);
+            return true;
+          }
+      }
+    if (!task.urls.empty () || token.is_cancelled ())
+      return false;
+    report.failures.push_back (
+        { i, {}, make_error (errc::invalid_argument, "no url") });
     return true;
   });
 
@@ -424,13 +433,7 @@ download_client_impl::run (std::span<const download_task> tasks,
               continue;
             }
           release (entry.first);
-          ++report.succeeded;
-          if (progress)
-            {
-              if (task.size > 0)
-                progress->add_done (static_cast<std::uint64_t> (task.size));
-              progress->item_done ();
-            }
+          local_success (task);
         }
 
       bool backlogged = io_backlog.load () >= io_backlog_limit;
@@ -589,8 +592,9 @@ download_client_impl::run (std::span<const download_task> tasks,
       std::chrono::steady_clock::now () - started);
   if (tracker)
     tracker->report (true);
-  s_log.info ("downloaded {}/{} files, {} bytes in {} ms", report.succeeded,
-              report.total, report.bytes, report.elapsed.count ());
+  s_log.info ("completed {}/{} files ({} local), {} bytes in {} ms",
+              report.succeeded, report.total, report.reused, report.bytes,
+              report.elapsed.count ());
   {
     std::lock_guard lock (stats_mutex);
     for (const auto &[host, st] : sources)

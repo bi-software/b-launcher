@@ -55,6 +55,8 @@ struct download_report
 {
   std::size_t total = 0;
   std::size_t succeeded = 0;
+  // Successful tasks satisfied locally, included in succeeded but not bytes.
+  std::size_t reused = 0;
   std::uint64_t bytes = 0;
   std::chrono::milliseconds elapsed { 0 };
   std::vector<download_failure> failures;

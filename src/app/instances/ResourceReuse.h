@@ -6,7 +6,9 @@
 
 namespace ResourceReuse {
     void folders(std::vector<std::filesystem::path> roots);
-    void changed(); // May be called by a folder watcher.
+    // May be called by a folder watcher.
+    void modsChanged();
+    void assetsChanged();
     void poll();
     void shutdown();
 
@@ -14,6 +16,7 @@ namespace ResourceReuse {
     void setLinkMods(bool enabled);
     bool busy();
     bool awaitingConfirmation();
+    bool canCancel();
     std::string status();
     std::string actionLabel();
     void act();

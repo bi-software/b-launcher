@@ -233,7 +233,8 @@ game_installer::ensure_files (std::vector<planned_file> files,
       m_impl->release_client (std::move (client));
       download_progress.finish ();
       report.download_time = downloaded.elapsed;
-      report.downloaded = downloaded.succeeded;
+      report.imported += downloaded.reused;
+      report.downloaded = downloaded.succeeded - downloaded.reused;
       report.downloaded_bytes = downloaded.bytes;
       std::vector<std::size_t> ok_indices;
       std::vector<char> failed (pending.size (), 0);

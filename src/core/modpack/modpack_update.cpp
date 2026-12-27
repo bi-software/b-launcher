@@ -6,6 +6,7 @@
 #include <core/base/progress.hpp>
 #include <core/base/strings.hpp>
 #include <core/installer/loader.hpp>
+#include <core/installer/resource_index.hpp>
 #include <core/instance/instance_manager.hpp>
 #include <core/modpack/modpack.hpp>
 #include <core/modpack/remote_zip.hpp>
@@ -768,8 +769,9 @@ apply_update (install::game_installer &installer, const update_plan &plan,
               const auto &item = *extracts[i];
               auto placed
                   = item.disabled ? item.path + ".disabled" : item.path;
-              BLB_TRY (zip.extract (
-                  item.entry, game_dir / path_from_utf8 (placed), token));
+              auto target = game_dir / path_from_utf8 (placed);
+              BLB_TRY (zip.extract (item.entry, target, token));
+              install::resource_index::shared ().extracted_mod (target, token);
               progress.add_done (item.bytes);
               progress.item_done ();
               progress.report ();

@@ -1,7 +1,7 @@
 #include "app/instances/Instances.h"
-#include "app/instances/ResourceReuse.h"
 #include "app/instances/FolderOrder.h"
 #include "app/instances/Installer.h"
+#include "app/instances/ResourceReuse.h"
 #include "app/system/Config.h"
 #include "app/system/Deletion.h"
 #include "app/system/FolderWatch.h"
@@ -144,6 +144,8 @@ namespace Instances {
         // no telling. What the game writes while it runs touches nothing.
         std::optional<std::wstring> touched(const std::wstring& path, bool moved) {
             if (path.empty()) {
+                ResourceReuse::modsChanged();
+                ResourceReuse::assetsChanged();
                 return std::wstring();
             }
             std::vector<std::wstring> parts;
@@ -155,7 +157,15 @@ namespace Instances {
                 }
                 start = slash + 1;
             }
-            if (!sameName(parts[0], L"versions") || (parts.size() <= 2 && !moved)) {
+            // A move can replace an entire instance or mods directory in one event.
+            const bool versions = sameName(parts[0], L"versions");
+            if ((versions && moved && parts.size() <= 2) || sameName(parts[0], L"mods") ||
+                (versions && parts.size() >= 3 && sameName(parts[2], L"mods"))) {
+                ResourceReuse::modsChanged();
+            } else if (sameName(parts[0], L"assets") && (parts.size() == 1 || sameName(parts[1], L"objects"))) {
+                ResourceReuse::assetsChanged();
+            }
+            if (!versions || (parts.size() <= 2 && !moved)) {
                 return std::nullopt;
             }
             if (parts.size() <= 2) {
@@ -173,22 +183,20 @@ namespace Instances {
 
         // Watches the game folders that exist now, if they are not the ones watched already.
         void follow() {
-            std::vector<std::filesystem::path> folders;
+            std::vector<std::filesystem::path> folders, configured;
             for (const Source& source : roots) {
+                // An installation may create a new game root before the next instance scan.
+                configured.push_back(source.root);
                 if (source.exists) {
                     folders.push_back(source.root);
                 }
             }
-            ResourceReuse::folders(folders);
+            ResourceReuse::folders(std::move(configured));
             if (folders == watch.folders() && !watch.needsRestart()) {
                 return;
             }
+            ResourceReuse::modsChanged();
             watch.start(folders, [](const std::filesystem::path& folder, const std::wstring& path, bool moved) {
-                if (path.empty() || path.starts_with(L"mods/") || path.starts_with(L"mods\\") ||
-                    path.find(L"/mods/") != std::wstring::npos || path.find(L"\\mods\\") != std::wstring::npos ||
-                    path.ends_with(L"/mods") || path.ends_with(L"\\mods")) {
-                    ResourceReuse::changed();
-                }
                 std::optional<std::wstring> version = touched(path, moved);
                 if (!version) {
                     return;
@@ -974,6 +982,7 @@ namespace Instances {
         labelGeneration = I18n::generation();
         loadFolders();
         loadPrefs();
+        follow();
         worker = std::thread(runWorker);
         refresh();
     }

@@ -102,12 +102,14 @@ namespace SettingsScreen::detail {
                              blocked || ResourceReuse::busy(), 0xf0c1)) {
                 ResourceReuse::act();
             }
-            if (confirm) {
+            if (ResourceReuse::canCancel()) {
                 const std::string cancel(I18n::tr("common.cancel"));
                 const float cancelW = Page::buttonWidth(cancel, 0xf00d);
                 x -= cancelW + 8.0f;
                 if (Page::button("settings#cancelReuse", cancel, x, y + Page::FIELD_Y, cancelW, false, blocked,
-                                 0xf00d)) ResourceReuse::cancel();
+                                 0xf00d)) {
+                    ResourceReuse::cancel();
+                }
             }
             float left = mainX() + 16.0f;
             UiRender::textY(UiFont::fitEnd(ResourceReuse::status(), UiFont::MEDIUM, UiWidgets::TEXT_CONTROL,
