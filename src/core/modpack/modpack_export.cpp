@@ -182,12 +182,14 @@ collect_export_files (const std::filesystem::path &game_directory,
   else
     {
       auto add_if_exists = [&] (const std::string &relative) {
-        if (fs::stat (game_directory / path_from_utf8 (relative)).exists)
+        auto st = fs::stat (game_directory / path_from_utf8 (relative));
+        if (st.exists && !st.is_link && !st.is_directory)
           picked.insert (relative);
       };
       auto add_tree = [&] (const std::string &relative) {
         std::vector<std::string> found;
-        if (fs::stat (game_directory / path_from_utf8 (relative)).is_directory)
+        auto st = fs::stat (game_directory / path_from_utf8 (relative));
+        if (st.is_directory && !st.is_link)
           walk (game_directory, relative, found);
         picked.insert (found.begin (), found.end ());
       };
@@ -202,7 +204,7 @@ collect_export_files (const std::filesystem::path &game_directory,
         for (const auto &[name, st] :
              fs::list_directory (game_directory / "mods"))
           {
-            if (st.is_directory)
+            if (st.is_directory || st.is_link)
               continue;
             bool disabled = to_lower (name).ends_with (".disabled");
             if ((disabled && options.disabled_mods)
