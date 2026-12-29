@@ -28,6 +28,7 @@
 #endif
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <condition_variable>
 #include <cstring>
@@ -47,6 +48,8 @@ namespace Addons {
         // 16 KB each: the icons used last, the categories' and a few pages of results.
         constexpr size_t KEPT_ICONS = 400;
         constexpr int ICON_WORKERS = 4;
+        constexpr auto ICON_RETRY = std::chrono::seconds(30);
+        using Clock = std::chrono::steady_clock;
 
         CallbackQueue finished;
         blb::cancellation_source stopping;
@@ -54,6 +57,7 @@ namespace Addons {
         struct Icon {
             std::shared_ptr<const Pixels> pixels;
             bool requested = false;
+            Clock::time_point retryAt{};
         };
         std::unordered_map<std::string, Icon> icons;
         Recent iconUse;
@@ -201,6 +205,16 @@ namespace Addons {
                         pixels->dropAfterUpload = true;
                         icons[url].pixels = std::move(pixels);
                     });
+                } else {
+                    // Do not remember a transient download or decode failure as final: let a later icon()
+                    // ask again, after a short cooldown so an unreachable host is not hammered every frame.
+                    finished.post([url] {
+                        auto it = icons.find(url);
+                        if (it != icons.end()) {
+                            it->second.requested = false;
+                            it->second.retryAt = Clock::now() + ICON_RETRY;
+                        }
+                    });
                 }
             }
 #if defined(_WIN32)
@@ -270,7 +284,7 @@ namespace Addons {
         }
         iconUse.use(url);
         Icon& entry = icons[url];
-        if (!entry.requested) {
+        if (!entry.requested && Clock::now() >= entry.retryAt) {
             entry.requested = true;
             std::lock_guard<std::mutex> guard(iconLock);
             if (iconWorkers.empty() && !iconsStopping) {
@@ -331,8 +345,8 @@ namespace Addons {
         PackContents::poll();
         Dependencies::poll();
         finished.poll();
-        // An icon still on its way, or that failed, is only its address.
-        iconUse.trim(icons, KEPT_ICONS, [](const Icon& icon) { return icon.pixels != nullptr; });
+        // Keep icons that are still on their way; loaded ones and failed ones waiting for a retry may go once unused.
+        iconUse.trim(icons, KEPT_ICONS, [](const Icon& icon) { return icon.pixels != nullptr || !icon.requested; });
     }
 
     void shutdown() {
