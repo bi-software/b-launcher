@@ -63,6 +63,13 @@ requirement_for (const meta::version &resolved)
       req.component = resolved.java_version->component.empty ()
                           ? component_for (req.min_major)
                           : resolved.java_version->component;
+      // Explicit legacy metadata (e.g. Mojang 1.12.2/1.16.5 with
+      // javaVersion {jre-legacy, 8}) names the runtime the game was built
+      // for. Legacy Minecraft/Forge does not run on newer JVMs; without an
+      // upper bound a Java 17/21 installation would be selected and the
+      // launcher would skip downloading the required Java 8 runtime.
+      if (req.min_major <= 8)
+        req.max_major = 8;
     }
   else
     {
