@@ -122,8 +122,10 @@ curseforge_file (const json &f)
   if (out.url.empty ())
     {
       auto id = int_of (f, "id");
+      // ForgeCDN paths use a zero-padded three-digit remainder: file 1005 lives at /files/1/005/.
       out.url = sformat ("https://edge.forgecdn.net/files/{}/{}/{}", id / 1000,
-                         id % 1000, url_encode (out.file_name));
+                         sformat ("{:03}", id % 1000),
+                         url_encode (out.file_name));
     }
   return out;
 }
