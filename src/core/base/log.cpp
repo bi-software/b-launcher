@@ -167,22 +167,42 @@ write (level severity, std::string_view module, std::string_view message)
   record entry { severity, std::chrono::system_clock::now (), module, message,
                  current_thread_id () };
   auto &s = state ();
-  std::lock_guard lock (s.mutex);
-  if (s.console || s.file)
+  std::vector<sink> callbacks;
+  {
+    std::lock_guard lock (s.mutex);
+    if (s.console || s.file)
+      {
+        auto line = format_record (entry);
+        line.push_back ('\n');
+        if (s.console)
+          std::fwrite (line.data (), 1, line.size (), stderr);
+        if (s.file)
+          {
+            std::fwrite (line.data (), 1, line.size (), s.file);
+            if (severity >= level::warn)
+              std::fflush (s.file);
+          }
+      }
+    // Sinks are arbitrary user code: they may log again or add/remove sinks.
+    // Invoke a snapshot after releasing the registry lock so those calls cannot
+    // deadlock on the non-recursive mutex.
+    callbacks.reserve (s.sinks.size ());
+    for (const auto &e : s.sinks)
+      callbacks.push_back (e.callback);
+  }
+  for (auto &callback : callbacks)
     {
-      auto line = format_record (entry);
-      line.push_back ('\n');
-      if (s.console)
-        std::fwrite (line.data (), 1, line.size (), stderr);
-      if (s.file)
+      try
         {
-          std::fwrite (line.data (), 1, line.size (), s.file);
-          if (severity >= level::warn)
-            std::fflush (s.file);
+          if (callback)
+            callback (entry);
+        }
+      catch (...)
+        {
+          // A broken sink must not prevent delivery to the remaining sinks or
+          // unwind through a logging call.
         }
     }
-  for (auto &e : s.sinks)
-    e.callback (entry);
 }
 
 }
