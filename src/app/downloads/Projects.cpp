@@ -9,6 +9,7 @@
 #include <core/base/strings.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <cstdint>
 #include <map>
 #include <set>
@@ -30,6 +31,8 @@ namespace Projects {
         constexpr size_t KEPT_DETAILS = 12;
         constexpr size_t KEPT_CHANGELOGS = 80;
         constexpr size_t BRIEF_BATCH = 80;
+        constexpr auto BRIEF_RETRY = std::chrono::seconds(5);
+        using Clock = std::chrono::steady_clock;
 
         struct DetailEntry {
             Detail detail;
@@ -48,6 +51,7 @@ namespace Projects {
         std::set<std::string> wanted[2];
         std::set<std::string> asked[2];
         bool fetching[2] = {false, false};
+        Clock::time_point briefRetryAt[2]{};
         Recent detailUse, changelogUse;
 
         std::string keyOf(Source source, const std::string& id) {
@@ -400,6 +404,16 @@ namespace Projects {
                     });
         }
 
+        void retryBriefs(Source source, const std::vector<std::string>& ids) {
+            for (const std::string& id : ids) {
+                if (!briefs.contains(keyOf(source, id))) {
+                    asked[(int) source].erase(id);
+                    wanted[(int) source].insert(id);
+                }
+            }
+            briefRetryAt[(int) source] = Clock::now() + BRIEF_RETRY;
+        }
+
         void fetchBriefs(Source source) {
             std::vector<std::string> ids;
             for (const std::string& id : wanted[(int) source]) {
@@ -419,9 +433,11 @@ namespace Projects {
             tasks.run(
                     [source, ids](blb::cancellation_token token) -> Continuation {
                         std::vector<Brief> found;
+                        bool complete = false;
                         if (source == Source::CurseForge) {
                             auto hits = CurseForge::fetchProjects(ids, token);
                             if (hits) {
+                                complete = true;
                                 for (const Addons::Hit& hit : *hits) {
                                     found.push_back(Brief{hit.id, hit.slug, hit.title, hit.iconUrl, Kind::Mod});
                                 }
@@ -429,6 +445,7 @@ namespace Projects {
                         } else {
                             auto doc = Modrinth::api("/projects?ids=" + blb::url_encode(json(ids).dump()), token);
                             if (doc && doc->is_array()) {
+                                complete = true;
                                 for (const json& p : *doc) {
                                     found.push_back(Brief{blb::json_text(p, "id"), blb::json_text(p, "slug"),
                                                           blb::json_text(p, "title"), blb::json_text(p, "icon_url"),
@@ -436,15 +453,24 @@ namespace Projects {
                                 }
                             }
                         }
-                        return [source, found = std::move(found)] {
+                        return [source, ids, found = std::move(found), complete] {
                             fetching[(int) source] = false;
+                            if (!complete) {
+                                // A failed batch says nothing about the projects themselves: let the next
+                                // attempt ask for them again instead of leaving them unresolved forever.
+                                retryBriefs(source, ids);
+                                return;
+                            }
                             for (const Brief& brief : found) {
                                 remember(source, brief);
                             }
                         };
                     },
-                    [source](const std::string&) -> Continuation {
-                        return [source] { fetching[(int) source] = false; };
+                    [source, ids](const std::string&) -> Continuation {
+                        return [source, ids] {
+                            fetching[(int) source] = false;
+                            retryBriefs(source, ids);
+                        };
                     });
         }
 
@@ -558,7 +584,8 @@ namespace Projects {
     void poll() {
         tasks.poll();
         for (Source source : {Source::Modrinth, Source::CurseForge}) {
-            if (!fetching[(int) source] && !wanted[(int) source].empty()) {
+            if (!fetching[(int) source] && !wanted[(int) source].empty()
+                    && Clock::now() >= briefRetryAt[(int) source]) {
                 fetchBriefs(source);
             }
         }
