@@ -38,6 +38,7 @@ namespace Avatars {
         using Clock = std::chrono::steady_clock;
 
         constexpr int SIZE = 128;
+        constexpr auto AVATAR_RETRY = std::chrono::seconds(30);
         constexpr const char* MAGIC = "BLBAVTR1";
         constexpr size_t MAGIC_SIZE = 8;
         const char* const PLACEHOLDER = "#default";
@@ -73,6 +74,7 @@ namespace Avatars {
         Clock::time_point changedAt;
         std::map<std::string, Entry> entries;
         std::set<std::string> requested;
+        std::map<std::string, Clock::time_point> retryAt;
 
         std::filesystem::path cacheFile() {
             std::filesystem::path cache = Platform::cacheDirectory();
@@ -119,6 +121,15 @@ namespace Avatars {
                 removed += entries.erase(key + suffix);
             }
             return removed != 0;
+        }
+
+        // Runs on the main thread: a failed lookup or decode is not final. Let a later avatar() ask again
+        // after a short cooldown instead of leaving the placeholder for the rest of the session.
+        Continuation retryLater(const std::string& key) {
+            return [key] {
+                requested.erase(key);
+                retryAt[key] = Clock::now() + AVATAR_RETRY;
+            };
         }
 
         void putNumber(std::string& out, uint32_t value, int bytes) {
@@ -508,7 +519,7 @@ namespace Avatars {
                     [key, skin, cape, model, signature](blb::cancellation_token) -> Continuation {
                         std::shared_ptr<const Pixels> decoded = Pixels::decode(skin.data(), skin.size());
                         if (decoded == nullptr) {
-                            return nullptr;
+                            return retryLater(key);
                         }
                         std::shared_ptr<const Pixels> mantle =
                                 cape.empty() ? nullptr : Pixels::decode(cape.data(), cape.size());
@@ -516,14 +527,23 @@ namespace Avatars {
                                 (model == Looks::Model::Auto && SkinRender::looksSlim(*decoded));
                         std::optional<Rendered> rendered = renderAll(*decoded, mantle.get(), slim);
                         if (!rendered) {
-                            return nullptr;
+                            return retryLater(key);
                         }
                         return [key, signature, rendered] { store(key, signature, *rendered); };
                     },
-                    [](const std::string&) -> Continuation { return nullptr; });
+                    [key](const std::string&) -> Continuation { return retryLater(key); });
         }
 
         void request(const blb::auth::account& account, const std::string& key) {
+            if (requested.count(key) != 0) {
+                return;
+            }
+            if (auto retry = retryAt.find(key); retry != retryAt.end()) {
+                if (Clock::now() < retry->second) {
+                    return;
+                }
+                retryAt.erase(retry);
+            }
             if (!requested.insert(key).second) {
                 return;
             }
@@ -540,7 +560,7 @@ namespace Avatars {
                     [key, url, fallback, model, cached](blb::cancellation_token token) -> Continuation {
                         std::optional<Look> seen = url.empty() ? std::nullopt : lookup(url, token);
                         if (!seen && fallback.empty()) {
-                            return nullptr;
+                            return retryLater(key);
                         }
                         Look look = seen ? *seen : Look{fallback, std::string(), -1};
                         // The public session profile can lag behind a model change on the same texture.
@@ -560,13 +580,13 @@ namespace Avatars {
                         }
                         std::shared_ptr<const Pixels> skin = image(look.skin, token);
                         if (skin == nullptr) {
-                            return nullptr;
+                            return retryLater(key);
                         }
                         std::shared_ptr<const Pixels> cape = look.cape.empty() ? nullptr : image(look.cape, token);
                         bool slim = look.model == 1 || (look.model < 0 && SkinRender::looksSlim(*skin));
                         std::optional<Rendered> rendered = renderAll(*skin, cape.get(), slim);
                         if (!rendered) {
-                            return nullptr;
+                            return retryLater(key);
                         }
                         return [key, fallback, model, signature, rendered] {
                             if (Profiles::cachedSkinModel(key, fallback) == model) {
@@ -574,7 +594,7 @@ namespace Avatars {
                             }
                         };
                     },
-                    [](const std::string&) -> Continuation { return nullptr; });
+                    [key](const std::string&) -> Continuation { return retryLater(key); });
         }
 
         std::shared_ptr<const Pixels> placeholder(const char* suffix) {
@@ -651,6 +671,7 @@ namespace Avatars {
 
     void refresh(const std::string& key) {
         requested.erase(key);
+        retryAt.erase(key);
     }
 
     void poll() {
