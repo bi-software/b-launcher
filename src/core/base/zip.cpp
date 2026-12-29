@@ -385,12 +385,12 @@ std::string
 decode_zip_name (std::string_view raw, std::uint16_t flags,
                  std::string_view extra)
 {
-  if (raw.empty () || is_ascii (raw))
+  if (raw.empty ())
     return std::string (raw);
   if ((flags & MZ_ZIP_FLAG_UTF8) == 0)
     if (auto upath = unicode_path_extra (raw, extra))
       return *upath;
-  if (is_valid_utf8 (raw))
+  if (is_ascii (raw) || is_valid_utf8 (raw))
     return std::string (raw);
   if (auto legacy = decode_legacy (raw))
     return *legacy;
