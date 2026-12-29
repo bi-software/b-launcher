@@ -61,6 +61,16 @@ int main() {
         pool.trim_idle();
     }
 
+    // A throwing fire-and-forget job must not terminate the process or kill the worker:
+    // the single worker has to stay alive and run the next submitted job.
+    {
+        blb::thread_pool single(1);
+        single.post([] { throw std::runtime_error("posted job failure"); });
+        auto next = single.submit([] { return 7; });
+        CHECK(next.get() == 7);
+        single.trim_idle();
+    }
+
     // Empty pool constructed and immediately destroyed (0 workers ever spawned).
     {
         blb::thread_pool emptyPool(8);

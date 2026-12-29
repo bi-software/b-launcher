@@ -88,7 +88,16 @@ struct thread_pool::impl
         auto job = std::move (jobs.front ());
         jobs.pop_front ();
         lock.unlock ();
-        job ();
+        // post() has no future to carry an exception and submit() already captures its own.
+        // An exception escaping a worker would call std::terminate and also skip the
+        // bookkeeping below, so contain it here and keep the worker available.
+        try
+          {
+            job ();
+          }
+        catch (...)
+          {
+          }
         lock.lock ();
       }
     self->done = true;
