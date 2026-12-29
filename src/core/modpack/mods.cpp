@@ -299,6 +299,30 @@ manifest_value (zip_reader &zip, std::string_view key)
   return {};
 }
 
+// Fabric and Quilt accept either one version predicate or an array of alternative
+// predicates for a dependency. version_in_range() already understands "||", so
+// flatten the alternatives into that form instead of keeping only the first entry.
+std::string
+version_alternatives (const json &value)
+{
+  if (value.is_string ())
+    return value.get<std::string> ();
+  if (!value.is_array ())
+    return {};
+  std::string out;
+  bool any = false;
+  for (const auto &item : value)
+    {
+      if (!item.is_string ())
+        continue;
+      if (any)
+        out += " || ";
+      out += item.get<std::string> ();
+      any = true;
+    }
+  return out;
+}
+
 void
 read_fabric (mod_info &mod, const json &doc)
 {
@@ -338,13 +362,8 @@ read_fabric (mod_info &mod, const json &doc)
       return;
     for (auto entry = it->begin (); entry != it->end (); ++entry)
       {
-        std::string range;
-        if (entry->is_string ())
-          range = entry->get<std::string> ();
-        else if (entry->is_array () && !entry->empty ()
-                 && entry->front ().is_string ())
-          range = entry->front ().get<std::string> ();
-        mod.dependencies.push_back ({ entry.key (), range, required });
+        std::string range = version_alternatives (*entry);
+        mod.dependencies.push_back ({ entry.key (), std::move (range), required });
       }
   };
   deps ("depends", true);
@@ -390,10 +409,15 @@ read_quilt (mod_info &mod, const json &doc)
         if (d.is_string ())
           mod.dependencies.push_back ({ d.get<std::string> (), {}, true });
         else if (d.is_object ())
-          mod.dependencies.push_back (
-              { text_of (d, "id"), text_of (d, "versions"),
-                !(d.contains ("optional") && d["optional"].is_boolean ()
-                  && d["optional"].get<bool> ()) });
+          {
+            std::string range;
+            if (auto versions = d.find ("versions"); versions != d.end ())
+              range = version_alternatives (*versions);
+            mod.dependencies.push_back (
+                { text_of (d, "id"), std::move (range),
+                  !(d.contains ("optional") && d["optional"].is_boolean ()
+                    && d["optional"].get<bool> ()) });
+          }
       }
   if (auto provides = loader->find ("provides");
       provides != loader->end () && provides->is_array ())
