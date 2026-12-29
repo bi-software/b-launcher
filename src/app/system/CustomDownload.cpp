@@ -1,4 +1,5 @@
 #include "app/system/CustomDownload.h"
+#include "app/system/DownloadName.h"
 #include "app/system/AsyncTasks.h"
 #include "app/system/Notices.h"
 #include "app/system/Platform.h"
@@ -66,31 +67,6 @@ namespace CustomDownload {
             return -1;
         }
 
-        int hexDigit(char c) {
-            if (c >= '0' && c <= '9') {
-                return c - '0';
-            }
-            if (c >= 'a' && c <= 'f') {
-                return c - 'a' + 10;
-            }
-            if (c >= 'A' && c <= 'F') {
-                return c - 'A' + 10;
-            }
-            return -1;
-        }
-
-        std::string percentDecoded(const std::string& text) {
-            std::string out;
-            for (size_t i = 0; i < text.size(); i++) {
-                if (text[i] == '%' && i + 2 < text.size() && hexDigit(text[i + 1]) >= 0 && hexDigit(text[i + 2]) >= 0) {
-                    out += (char) (hexDigit(text[i + 1]) * 16 + hexDigit(text[i + 2]));
-                    i += 2;
-                } else {
-                    out += text[i] == '+' ? ' ' : text[i];
-                }
-            }
-            return out;
-        }
     }
 
     const Status& status() {
@@ -102,16 +78,7 @@ namespace CustomDownload {
     }
 
     std::string nameOf(const std::string& url) {
-        std::string path = url.substr(0, url.find_first_of("?#"));
-        size_t scheme = path.find("://");
-        size_t start = scheme == std::string::npos ? 0 : scheme + 3;
-        size_t slash = path.find('/', start);
-        std::string name = slash == std::string::npos ? std::string() : path.substr(path.rfind('/') + 1);
-        name = std::string(blb::trim(blb::fs::filter_filename(percentDecoded(name))));
-        while (!name.empty() && (name.back() == '.' || name.back() == ' ')) {
-            name.pop_back();
-        }
-        return blb::fs::safe_filename(name) ? name : std::string("download");
+        return detail::downloadName(url);
     }
 
     Prepared prepare(const std::string& url, const std::string& folder, const std::string& name) {
