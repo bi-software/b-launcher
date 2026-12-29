@@ -196,8 +196,14 @@ parse_curseforge (const json &doc)
     }
   read_curse_files (doc, m);
   auto overrides = text_of (doc, "overrides");
-  m.overrides
-      = { (overrides.empty () ? std::string ("overrides") : overrides) + "/" };
+  // Manifests commonly spell the directory as "overrides/" (or with redundant trailing
+  // slashes). Prefix matching expects exactly one trailing slash, otherwise every
+  // override entry is silently skipped.
+  while (!overrides.empty () && overrides.back () == '/')
+    overrides.pop_back ();
+  if (overrides.empty ())
+    overrides = "overrides";
+  m.overrides = { overrides + "/" };
   return m;
 }
 
