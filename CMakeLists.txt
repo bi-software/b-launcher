@@ -411,6 +411,8 @@ endif ()
 
 embed_tree(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/generated/EmbeddedThemes.cpp HEADER ui/imgui/screens/theme/EmbeddedThemes.h
         NAMESPACE EmbeddedThemes ROOT assets/themes)
+embed_files(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/generated/EmbeddedHomepage.cpp HEADER ui/imgui/screens/home/EmbeddedHomepage.h
+        NAMESPACE EmbeddedHomepage FILES announcement assets/announcement.xaml)
 
 add_library(qrcodegen STATIC third_party/qrcodegen/qrcodegen.c)
 target_include_directories(qrcodegen SYSTEM PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/third_party/qrcodegen)
@@ -486,7 +488,8 @@ else ()
 endif ()
 add_executable(b-launcher WIN32 src/main.cpp ${APP_SOURCES} ${APP_RESOURCES}
         ${CMAKE_CURRENT_BINARY_DIR}/generated/EmbeddedIcons.cpp ${CMAKE_CURRENT_BINARY_DIR}/generated/EmbeddedSounds.cpp
-        ${APP_GENERATED_AGENT} ${CMAKE_CURRENT_BINARY_DIR}/generated/EmbeddedThemes.cpp)
+        ${APP_GENERATED_AGENT} ${CMAKE_CURRENT_BINARY_DIR}/generated/EmbeddedThemes.cpp
+        ${CMAKE_CURRENT_BINARY_DIR}/generated/EmbeddedHomepage.cpp)
 blb_disable_rtti(b-launcher)
 target_include_directories(b-launcher PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_include_directories(b-launcher SYSTEM PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/third_party/nanosvg)
