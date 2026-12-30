@@ -3,6 +3,7 @@
 #include <core/base/log.hpp>
 #include <core/base/strings.hpp>
 #include <core/base/zip.hpp>
+#include <core/installer/resource_index.hpp>
 #include <core/installer/task_graph.hpp>
 #include <core/instance/instance_manager.hpp>
 #include <core/meta/version.hpp>
@@ -94,6 +95,7 @@ extract_overrides (const std::filesystem::path &archive,
             failure = std::move (r).err ();
             return false;
           }
+        install::resource_index::shared ().extracted_mod (target, token);
         owned[relative] = { std::string (), entry.crc,
                             static_cast<std::int64_t> (entry.size) };
         ++count;

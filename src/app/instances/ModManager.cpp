@@ -18,6 +18,7 @@
 #include <core/base/json.hpp>
 #include <core/base/progress.hpp>
 #include <core/base/strings.hpp>
+#include <core/installer/resource_index.hpp>
 #include <core/modpack/modpack_impl.hpp>
 #include <core/modpack/mods.hpp>
 #include <core/network/download_client.hpp>
@@ -816,6 +817,7 @@ namespace ModManager {
                 }
                 blb::net::download_task task;
                 task.urls = Addons::fileUrls(step.file.url);
+                task.staged_mod = true;
                 task.target = fresh / blb::path_from_utf8(step.file.filename);
                 task.size = step.file.size;
                 if (!step.file.sha1.empty()) {
@@ -951,6 +953,12 @@ namespace ModManager {
                     return out;
                 }
                 moved.push_back({from, to});
+            }
+            for (const Step& step : steps) {
+                if (auto hash = blb::parse_sha1(step.file.sha1)) {
+                    const auto name = step.file.filename + (step.disabled ? ".disabled" : "");
+                    blb::install::resource_index::shared().remember(folder / blb::path_from_utf8(name), *hash);
+                }
             }
             cleanup();
             out.ok = true;

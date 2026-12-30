@@ -196,7 +196,7 @@ jobs:
           echo "$RUNNER_TEMP/zig-x86_64-linux-$ZIG_VERSION" >> "$GITHUB_PATH"
       - name: Prepare sysroot
         run: |
-          if [ ! -d "$RUNNER_TEMP/sysroot/usr/include" ]; then
+          if [ ! -f "$RUNNER_TEMP/sysroot/usr/include/sqlite3.h" ]; then
             sh cmake/package/linux-sysroot.sh "$RUNNER_TEMP/sysroot" "${{ matrix.deb_arch }}"
           fi
       - name: Cache dependencies

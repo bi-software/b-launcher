@@ -4,6 +4,7 @@
 #include <core/base/process.hpp>
 #include <core/base/strings.hpp>
 #include <core/base/zip.hpp>
+#include <core/installer/resource_index.hpp>
 
 #include "core/installer/loader_impl.hpp"
 
@@ -47,7 +48,7 @@ public:
         m_as_mod = true;
         auto target = ctx.mods_dir
                       / path_from_utf8 (sformat ("OptiFine_{}.jar", m_full));
-        BLB_TRY (fs::copy_file (m_installer, target));
+        BLB_TRY (resource_index::shared ().copy_mod (m_installer, target));
         s_log.info ("installed optifine {} as mod", m_full);
         return ok ();
       }

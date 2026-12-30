@@ -285,6 +285,7 @@ namespace SettingsScreen {
                 {SECTION_FOLDERS, I18n::trKey("ui.settings.game.folders.isolation").data(),
                  I18n::trKey("ui.settings.screen.kw.isolation").data()},
                 {SECTION_FOLDERS, I18n::trKey("ui.settings.game.folders.instance_list").data(), nullptr},
+                {SECTION_FOLDERS, I18n::trKey("reuse.link_mods").data(), I18n::trKey("reuse.title").data()},
 #if defined(_WIN32)
                 {SECTION_FOLDERS, I18n::trKey("ui.settings.game.folders.scan_minecraft").data(),
                  I18n::trKey("ui.settings.screen.kw.scan_minecraft").data()},

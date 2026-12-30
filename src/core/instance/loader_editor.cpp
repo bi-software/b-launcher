@@ -2,6 +2,7 @@
 #include <core/base/fs.hpp>
 #include <core/base/log.hpp>
 #include <core/base/strings.hpp>
+#include <core/installer/resource_index.hpp>
 #include <core/instance/loader_editor.hpp>
 #include <core/meta/version.hpp>
 #include <core/modpack/mods.hpp>
@@ -428,7 +429,7 @@ modify_loaders (install::game_installer &installer,
     for (const auto &file : removed)
       BLB_TRY (fs::remove_file (file));
     for (const auto &[from, to] : added)
-      BLB_TRY (fs::copy_file (from, to));
+      BLB_TRY (install::resource_index::shared ().copy_mod (from, to));
     // Adding/removing a loader must not switch the instance's game directory.
     inst.settings.isolated = manager.is_isolated (inst);
     BLB_TRY (manager.save_settings (id, inst.settings));

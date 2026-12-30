@@ -3,6 +3,7 @@
 #include <core/base/json.hpp>
 #include <core/base/log.hpp>
 #include <core/base/strings.hpp>
+#include <core/installer/resource_index.hpp>
 #include <core/instance/instance_manager.hpp>
 #include <core/meta/version.hpp>
 
@@ -501,7 +502,23 @@ instance_manager::duplicate (std::string_view from, std::string_view to,
               || iequals (text, "launch.args") || entry.is_link)
             continue;
           auto name = path_from_utf8 (text);
-          if (entry.is_directory)
+          if (entry.is_directory && text == "mods")
+            {
+              auto &index = install::resource_index::shared ();
+              BLB_TRY (fs::create_directories (target_dir / name));
+              for (const auto &[child, st] :
+                   fs::list_directory (source.directory / name))
+                {
+                  auto relative = name / path_from_utf8 (child);
+                  auto src = source.directory / relative;
+                  auto dst = target_dir / relative;
+                  if (st.is_directory && !st.is_link)
+                    BLB_TRY (fs::copy_tree (src, dst));
+                  else if (!st.is_directory)
+                    BLB_TRY (index.copy_mod (src, dst));
+                }
+            }
+          else if (entry.is_directory)
             BLB_TRY (
                 fs::copy_tree (source.directory / name, target_dir / name));
           else

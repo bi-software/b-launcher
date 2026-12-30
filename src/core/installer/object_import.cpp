@@ -4,9 +4,11 @@
 #include <core/base/platform.hpp>
 #include <core/base/strings.hpp>
 #include <core/installer/object_import.hpp>
+#include <core/installer/resource_index.hpp>
 
+#include <algorithm>
 #include <atomic>
-#include <mutex>
+#include <optional>
 #include <utility>
 
 namespace b_launcher_base::install
@@ -22,8 +24,76 @@ same_path (const std::filesystem::path &a, const std::filesystem::path &b)
 {
   if (fs::same_file (a, b))
     return true;
-  return to_lower (path_to_utf8 (fs::absolute (a)))
-         == to_lower (path_to_utf8 (fs::absolute (b)));
+  return fs::path_key (a) == fs::path_key (b);
+}
+
+bool
+valid_asset_path (const planned_file &file)
+{
+  if (!file.sha1)
+    return false;
+  if (file.kind == file_kind::asset)
+    return file.relative
+           == "assets/objects/" + meta::asset_object_path (*file.sha1);
+  auto name = path_to_utf8 (file.target.filename ());
+  return fs::safe_filename (name) && name.ends_with (".json")
+         && file.relative == "assets/indexes/" + name;
+}
+
+// A game directory, assets, objects/indexes or a hash bucket may itself be
+// a symlink or junction. Don't create a shared file through any of them.
+bool
+unlinked_path (fs::path path, fs::path relative)
+{
+  while (!relative.empty ())
+    {
+      if (path.filename () != relative.filename () || fs::stat (path).is_link)
+        return false;
+      path = path.parent_path ();
+      relative = relative.parent_path ();
+    }
+  return !fs::stat (path).is_link;
+}
+
+std::optional<fs::link_result>
+import_asset (const planned_file &file, const fs::path &source,
+              const fs::path &relative, cancellation_token token)
+{
+  std::error_code ec;
+  if (!unlinked_path (source, relative)
+      || !unlinked_path (file.target, relative)
+      || !std::filesystem::is_regular_file (source, ec)
+      || fs::same_file (source, file.target))
+    return {};
+
+  // Verify the actual copy/link before replacing a possibly existing file.
+  // Index JSON is named by version and can be rewritten by another launcher.
+  auto temp = fs::temp_sibling (file.target);
+  auto how = fs::link_result::copied;
+  if (file.kind == file_kind::asset_index)
+    {
+      if (!fs::copy_file (source, temp))
+        return {};
+    }
+  else
+    {
+      auto linked = fs::link_or_copy (source, temp);
+      if (!linked)
+        return {};
+      how = *linked;
+    }
+  auto st = fs::stat (temp);
+  if (!st.is_link
+      && (!file.strict_size || file.size < 0
+          || st.size == static_cast<std::uint64_t> (file.size)))
+    {
+      auto hash = sha1_file (temp, token);
+      if (hash && *hash == *file.sha1 && !token.is_cancelled ()
+          && fs::rename_file (temp, file.target))
+        return how;
+    }
+  (void)fs::remove_file (temp);
+  return {};
 }
 
 std::filesystem::path
@@ -108,57 +178,86 @@ import_local_objects (std::span<const planned_file> files,
       if (!same_path (source, target_root))
         roots.push_back (source);
     }
+  auto asset_roots = roots;
+  for (const auto &root : resource_index::shared ().roots ())
+    if (fs::stat (root / "assets").is_directory
+        && !same_path (root, target_root)
+        && std::none_of (asset_roots.begin (), asset_roots.end (),
+                         [&] (const auto &r) { return same_path (root, r); }))
+      asset_roots.push_back (root);
+  std::stable_partition (asset_roots.begin (), asset_roots.end (),
+                         [&] (const auto &r)
+                           { return fs::same_volume (target_root, r); });
   std::vector<char> done (missing.size (), 0);
   std::atomic<std::size_t> linked { 0 };
   std::atomic<std::size_t> copied { 0 };
   std::atomic<std::uint64_t> bytes { 0 };
   parallel_for (
       workers, missing.size (),
-      [&] (std::size_t k) {
-        if (token.is_cancelled ())
-          return;
-        const auto &file = files[missing[k]];
-        if (file.relative.empty ())
-          return;
-        auto take = [&] (const std::filesystem::path &candidate,
-                         std::uint64_t size) {
-          auto result = fs::link_or_copy (candidate, file.target);
-          if (!result)
+      [&] (std::size_t k)
+        {
+          if (token.is_cancelled ())
+            return;
+          const auto &file = files[missing[k]];
+          // Mod downloads use the content index, including the user's copy/link
+          // policy. Never accept a same-path JAR on size alone.
+          if (file.relative.empty () || resource_index::is_mod (file.target))
+            return;
+          const bool asset = file.kind == file_kind::asset
+                             || file.kind == file_kind::asset_index;
+          if (asset && !valid_asset_path (file))
+            return;
+          auto relative = path_from_utf8 (file.relative);
+          auto take =
+              [&] (const std::filesystem::path &candidate, std::uint64_t size)
             {
-              s_log.debug ("cannot import {}: {}", file.relative,
-                           result.err ().message);
-              return false;
+              std::optional<fs::link_result> how;
+              if (asset)
+                how = import_asset (file, candidate, relative, token);
+              else
+                {
+                  auto result = fs::link_or_copy (candidate, file.target);
+                  if (!result)
+                    {
+                      s_log.debug ("cannot import {}: {}", file.relative,
+                                   result.err ().message);
+                      return false;
+                    }
+                  how = *result;
+                }
+              if (!how)
+                return false;
+              if (*how == fs::link_result::hard_link)
+                ++linked;
+              else
+                ++copied;
+              bytes += size;
+              done[k] = 1;
+              return true;
+            };
+          for (const auto &source : (asset ? asset_roots : roots))
+            {
+              if (token.is_cancelled ())
+                return;
+              auto candidate = source / relative;
+              auto st = fs::stat (candidate);
+              if (!st.exists || st.is_directory || (asset && st.is_link))
+                continue;
+              if ((file.strict_size || !file.sha1) && file.size >= 0
+                  && st.size != static_cast<std::uint64_t> (file.size))
+                continue;
+              if (!asset && verify_hash && file.sha1)
+                {
+                  auto digest = sha1_file (candidate, token);
+                  if (!digest || *digest != *file.sha1)
+                    continue;
+                }
+              if (take (candidate, st.size))
+                return;
             }
-          if (*result == fs::link_result::hard_link)
-            ++linked;
-          else
-            ++copied;
-          bytes += size;
-          done[k] = 1;
-          return true;
-        };
-        auto relative = path_from_utf8 (file.relative);
-        for (const auto &source : roots)
-          {
-            auto candidate = source / relative;
-            auto st = fs::stat (candidate);
-            if (!st.exists || st.is_directory)
-              continue;
-            if ((file.strict_size || !file.sha1) && file.size >= 0
-                && st.size != static_cast<std::uint64_t> (file.size))
-              continue;
-            if (verify_hash && file.sha1)
-              {
-                auto digest = sha1_file (candidate);
-                if (!digest || *digest != *file.sha1)
-                  continue;
-              }
-            if (take (candidate, st.size))
-              return;
-          }
-        if (auto moved = moved_library (file); !moved.empty ())
-          take (moved, static_cast<std::uint64_t> (file.size));
-      },
+          if (auto moved = moved_library (file); !moved.empty ())
+            take (moved, static_cast<std::uint64_t> (file.size));
+        },
       16);
   report.linked = linked.load ();
   report.copied = copied.load ();
