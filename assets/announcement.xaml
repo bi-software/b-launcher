@@ -1,0 +1,29 @@
+<local:MyCard Title="更新公告" Margin="0,0,0,15" CanSwap="True">
+    <FlowDocumentScrollViewer Margin="24,44,24,14">
+        <FlowDocument FontSize="14">
+            <Paragraph FontSize="16" FontWeight="Bold" Margin="0,0,0,4">{launcher_version}：</Paragraph>
+            <Paragraph FontSize="16" FontWeight="Bold" Margin="0,0,0,4">新功能</Paragraph>
+            <List Margin="16,0,0,0">
+                <ListItem>
+                    <Paragraph Margin="0,4,0,4"><Bold>切换皮肤模型</Bold>：微软账户资料页可直接切换当前皮肤的经典 / 纤细模型，无需重新上传皮肤（ImGui 和 EXUI 均支持）。</Paragraph>
+                </ListItem>
+                <ListItem>
+                    <Paragraph Margin="0,4,0,4"><Bold>侧栏游戏目录拖拽排序</Bold>：按住侧栏目录标题 0.4 秒即可拖动调整顺序，按住不动松手仍正常折叠 / 展开，拖动中可按 <Run FontFamily="Consolas" FontSize="13" Text="Esc" /> 取消。</Paragraph>
+                </ListItem>
+            </List>
+
+            <Paragraph FontSize="16" FontWeight="Bold" Margin="0,12,0,4">问题修复</Paragraph>
+            <List Margin="16,0,0,0">
+                <ListItem>
+                    <Paragraph Margin="0,4,0,4">修复 BMCLAPI 等镜像节点返回截断或损坏的清单文件（如 <Run FontFamily="Consolas" FontSize="13" Text="invalid version manifest" />）时不会自动切回官方源的问题。</Paragraph>
+                </ListItem>
+                <ListItem>
+                    <Paragraph Margin="0,4,0,4">修复部分 <Run FontFamily="Consolas" FontSize="13" Text=".mrpack" /> 整合包因清单里的 <Run FontFamily="Consolas" FontSize="13" Text="fileSize" /> 不准确导致下载失败（如 <Run FontFamily="Consolas" FontSize="13" Text="expected ... bytes, got ..." />）的问题，有 SHA-1 校验时以 SHA-1 为准。</Paragraph>
+                </ListItem>
+                <ListItem>
+                    <Paragraph Margin="0,4,0,4">润色部分中英文界面文案，去掉一些生硬直译和重复提示。</Paragraph>
+                </ListItem>
+            </List>
+        </FlowDocument>
+    </FlowDocumentScrollViewer>
+</local:MyCard>

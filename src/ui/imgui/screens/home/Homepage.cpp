@@ -8,11 +8,11 @@
 #include "app/instances/Instances.h"
 #include "ui/imgui/screens/shell/Appearance.h"
 #include "ui/imgui/screens/shell/Logo.h"
+#include "ui/imgui/screens/home/EmbeddedHomepage.h"
 #include "ui/imgui/screens/home/HomeWidgets.h"
 #include "ui/imgui/screens/shell/MainWindow.h"
 #include "ui/imgui/screens/shell/Page.h"
 #include "app/system/Platform.h"
-#include "app/system/Server.h"
 #include "ui/imgui/screens/home/WebImages.h"
 #include "ui/imgui/screens/home/XamlView.h"
 
@@ -91,7 +91,6 @@ namespace Homepage {
         const char* const OPTION_ANNOUNCEMENT = "announcement";
         const char* const OPTION_FILE = "file";
         const char* const OPTION_URL = "url";
-        const std::string ANNOUNCEMENT_URL = Server::file("announcement.xaml");
 
         int findPreset(const std::string& name) {
             for (int i = 0; i < PRESET_COUNT; i++) {
@@ -251,6 +250,9 @@ namespace Homepage {
                 const Instances::Entry* entry = Instances::find(Instances::selected());
                 return entry != nullptr ? entry->info.id : std::string();
             }
+            if (inner == "launcher_version") {
+                return About::VERSION;
+            }
             if (inner == "date" || inner == "time") {
                 std::time_t now = std::time(nullptr);
                 std::tm local{};
@@ -341,10 +343,15 @@ namespace Homepage {
                 return;
             }
             std::string address = kind == SOURCE_PRESET ? std::string(PRESETS[preset()].url)
-                    : kind == SOURCE_ANNOUNCEMENT
-                    ? (Customization::announcement().empty() ? std::string(ANNOUNCEMENT_URL)
-                                                             : Customization::announcement())
+                    : kind == SOURCE_ANNOUNCEMENT ? Customization::announcement()
                     : Ui::trim(url());
+            if (kind == SOURCE_ANNOUNCEMENT && address.empty()) {
+                view.location.clear();
+                view.text.assign(reinterpret_cast<const char*>(EmbeddedHomepage::announcement),
+                                 EmbeddedHomepage::announcementSize);
+                rebuild(view);
+                return;
+            }
             if (address != view.location) {
                 view.doc.reset();
                 view.text.clear();
