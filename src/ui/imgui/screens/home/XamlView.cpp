@@ -32,6 +32,15 @@ namespace XamlView {
             bool glass = false;
             bool captured = false;
             std::vector<Action>* pending = nullptr;
+            float scale = 1.0f;
+
+            bool hit(float x, float y, float w, float h) const {
+                return NewUi::hit(x * scale, y * scale, w * scale, h * scale);
+            }
+
+            bool click(float x, float y, float w, float h) const {
+                return NewUi::click(x * scale, y * scale, w * scale, h * scale);
+            }
         };
 
         float linear(float v) {
@@ -312,7 +321,7 @@ namespace XamlView {
             }
             UiRender::outline(e.x, e.y, e.w, e.h, CARD_RADIUS, UiTheme::border(UiTheme::outlineSoft()));
             if (header) {
-                bool hovered = e.canSwap && !ctx.blocked && NewUi::hit(e.x, e.y, e.w, CARD_HEADER);
+                bool hovered = e.canSwap && !ctx.blocked && ctx.hit(e.x, e.y, e.w, CARD_HEADER);
                 float lit = hover(e, hovered);
                 float right = e.canSwap ? 40.0f : 16.0f;
                 std::string title = UiFont::fitEnd(e.title, UiFont::MEDIUM, UiWidgets::TEXT_TITLE,
@@ -328,7 +337,7 @@ namespace XamlView {
                     UiRender::alphaMul = saved * (1.0f - e.open);
                     UiWidgets::icon(Ui::glyph(0xf078), e.x + e.w - 22.0f, e.y + CARD_HEADER * 0.5f, tint, 9.0f);
                     UiRender::alphaMul = saved;
-                    if (!ctx.blocked && NewUi::click(e.x, e.y, e.w, CARD_HEADER)) {
+                    if (!ctx.blocked && ctx.click(e.x, e.y, e.w, CARD_HEADER)) {
                         e.swapped = !e.swapped;
                         UiSound::request(UiSound::TICK);
                     }
@@ -379,6 +388,23 @@ namespace XamlView {
                         draw(*child, ctx);
                     }
                     break;
+                case Kind::Viewbox: {
+                    if (e.viewScale <= 0.0f) break;
+                    Ctx inner = ctx;
+                    inner.scale *= e.viewScale;
+                    inner.clipTop /= e.viewScale;
+                    inner.clipBottom /= e.viewScale;
+                    float savedScale = UiRender::uiScale;
+                    float savedRaster = UiRender::rasterScale;
+                    UiRender::uiScale *= e.viewScale;
+                    // Reuse the glyphs measured at the natural size while resizing the window.
+                    UiRender::rasterScale /= e.viewScale;
+                    draw(*e.children.front(), inner);
+                    UiRender::rasterScale = savedRaster;
+                    UiRender::uiScale = savedScale;
+                    ctx.captured = inner.captured;
+                    break;
+                }
                 case Kind::Border:
                     drawBorder(e);
                     for (auto& child : e.children) {
@@ -424,7 +450,7 @@ namespace XamlView {
                     break;
                 }
                 case Kind::Button: {
-                    bool hovered = !blocked && NewUi::hit(e.x, e.y, e.w, e.h);
+                    bool hovered = !blocked && ctx.hit(e.x, e.y, e.w, e.h);
                     float lit = hover(e, hovered);
                     float radius = std::min(8.0f, e.h * 0.5f);
                     uint32_t ink = UiTheme::textPrimary();
@@ -449,13 +475,13 @@ namespace XamlView {
                     std::string text = UiFont::fitEnd(e.text, UiFont::MEDIUM, e.fontSize, std::max(0.0f, e.w - 12.0f));
                     float textW = UiFont::width(text, UiFont::MEDIUM, e.fontSize);
                     UiRender::textY(text, e.x + (e.w - textW) * 0.5f, e.y, e.h, ink, UiFont::MEDIUM, e.fontSize);
-                    if (!blocked && NewUi::click(e.x, e.y, e.w, e.h)) {
+                    if (!blocked && ctx.click(e.x, e.y, e.w, e.h)) {
                         fire(e, ctx);
                     }
                     break;
                 }
                 case Kind::TextButton: {
-                    bool hovered = !blocked && NewUi::hit(e.x, e.y, e.w, e.h);
+                    bool hovered = !blocked && ctx.hit(e.x, e.y, e.w, e.h);
                     float lit = hover(e, hovered);
                     uint32_t ink = UiRender::mix(UiTheme::accentText(), UiTheme::textPrimary(), lit * 0.35f);
                     UiRender::textY(e.text, e.x + 2.0f, e.y, e.h, ink, UiFont::MEDIUM, e.fontSize);
@@ -466,13 +492,13 @@ namespace XamlView {
                         UiRender::hLine(e.x + 2.0f, e.x + 2.0f + textW, e.y + (e.h + e.fontSize) * 0.5f + 1.0f, ink);
                         UiRender::alphaMul = saved;
                     }
-                    if (!blocked && NewUi::click(e.x, e.y, e.w, e.h)) {
+                    if (!blocked && ctx.click(e.x, e.y, e.w, e.h)) {
                         fire(e, ctx);
                     }
                     break;
                 }
                 case Kind::IconTextButton: {
-                    bool hovered = !blocked && NewUi::hit(e.x, e.y, e.w, e.h);
+                    bool hovered = !blocked && ctx.hit(e.x, e.y, e.w, e.h);
                     float lit = hover(e, hovered);
                     if (lit > 0.001f) {
                         UiRender::roundRect(e.x, e.y, e.w, e.h, 7.0f, UiTheme::overlay(Ui::round(12 * lit)));
@@ -484,13 +510,13 @@ namespace XamlView {
                     if (!e.text.empty()) {
                         UiRender::textY(e.text, e.x + 8.0f + icon + 6.0f, e.y, e.h, ink, UiFont::MEDIUM, e.fontSize);
                     }
-                    if (!blocked && NewUi::click(e.x, e.y, e.w, e.h)) {
+                    if (!blocked && ctx.click(e.x, e.y, e.w, e.h)) {
                         fire(e, ctx);
                     }
                     break;
                 }
                 case Kind::IconButton: {
-                    bool hovered = !blocked && NewUi::hit(e.x, e.y, e.w, e.h);
+                    bool hovered = !blocked && ctx.hit(e.x, e.y, e.w, e.h);
                     float lit = hover(e, hovered);
                     float size = std::min(e.w, e.h);
                     if (lit > 0.001f) {
@@ -502,13 +528,13 @@ namespace XamlView {
                             : e.theme == 3      ? UiTheme::danger()
                                                 : UiTheme::accent();
                     drawIcon(e.data, e.x + e.w * 0.5f, e.y + e.h * 0.5f, size * 0.62f * e.logoScale, ink);
-                    if (!blocked && NewUi::click(e.x, e.y, e.w, e.h)) {
+                    if (!blocked && ctx.click(e.x, e.y, e.w, e.h)) {
                         fire(e, ctx);
                     }
                     break;
                 }
                 case Kind::ListItem: {
-                    bool hovered = e.clickable && !blocked && NewUi::hit(e.x, e.y, e.w, e.h);
+                    bool hovered = e.clickable && !blocked && ctx.hit(e.x, e.y, e.w, e.h);
                     float lit = hover(e, hovered);
                     if (lit > 0.001f) {
                         UiRender::roundRect(e.x, e.y, e.w, e.h, 8.0f, UiTheme::overlay(Ui::round(12 * lit)));
@@ -540,7 +566,7 @@ namespace XamlView {
                         UiRender::textY(info, textX + titleW + 10.0f, e.y, e.h, UiTheme::textMuted(), UiFont::MEDIUM,
                                         UiWidgets::TEXT_SMALL);
                     }
-                    if (e.clickable && !blocked && NewUi::click(e.x, e.y, e.w, e.h)) {
+                    if (e.clickable && !blocked && ctx.click(e.x, e.y, e.w, e.h)) {
                         fire(e, ctx);
                     }
                     break;
@@ -593,8 +619,8 @@ namespace XamlView {
             if (!e.hitTest) {
                 ctx.blocked = true;
             }
-            if (!e.toolTip.empty() && !ctx.blocked && NewUi::hit(e.x, e.y, e.w, e.h)) {
-                tooltip(e.toolTip, e.x, e.y, e.w, e.h);
+            if (!e.toolTip.empty() && !ctx.blocked && ctx.hit(e.x, e.y, e.w, e.h)) {
+                tooltip(e.toolTip, e.x * ctx.scale, e.y * ctx.scale, e.w * ctx.scale, e.h * ctx.scale);
             }
             drawContent(e, ctx);
             ctx.blocked = savedBlocked;
@@ -651,7 +677,7 @@ namespace XamlView {
             return {};
         }
         detail::Element& root = *state->root;
-        detail::arrange(root, x, y, std::max(root.desiredW, state->width), root.desiredH);
+        detail::arrange(root, x, y, state->width, root.desiredH);
         Ctx ctx;
         ctx.clipTop = clipTop;
         ctx.clipBottom = clipBottom;

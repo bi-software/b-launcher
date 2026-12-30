@@ -310,6 +310,12 @@ namespace XamlView::detail {
             }
         }
 
+        float viewboxScale(const Element& child, float w, float h) {
+            float scale = std::min(child.desiredW > 0.0f ? w / child.desiredW : INF,
+                                   child.desiredH > 0.0f ? h / child.desiredH : INF);
+            return std::isfinite(scale) ? scale : 1.0f;
+        }
+
         void measureCore(Element& e, float iw, float ih, float& cw, float& ch) {
             cw = 0.0f;
             ch = 0.0f;
@@ -416,6 +422,14 @@ namespace XamlView::detail {
                     for (float h : rowH) {
                         ch += h;
                     }
+                    break;
+                }
+                case Kind::Viewbox: {
+                    Element& child = *e.children.front();
+                    measure(child, INF, INF);
+                    float scale = viewboxScale(child, iw, ih);
+                    cw = child.desiredW * scale;
+                    ch = child.desiredH * scale;
                     break;
                 }
                 case Kind::Border: {
@@ -670,6 +684,16 @@ namespace XamlView::detail {
                         size_t rowEnd = std::min(rowH.size(), row + (size_t) std::max(1, child->rowSpan));
                         arrange(*child, colX[col], rowY[row], colX[colEnd] - colX[col], rowY[rowEnd] - rowY[row]);
                     }
+                    break;
+                }
+                case Kind::Viewbox: {
+                    Element& child = *e.children.front();
+                    e.viewScale = viewboxScale(child, e.w, e.h);
+                    if (e.viewScale <= 0.0f) break;
+                    // Keep the subtree in its natural coordinates, including its origin on the page.
+                    float x = (e.x + (e.w - child.desiredW * e.viewScale) * 0.5f) / e.viewScale;
+                    float y = (e.y + (e.h - child.desiredH * e.viewScale) * 0.5f) / e.viewScale;
+                    arrange(child, x, y, child.desiredW, child.desiredH);
                     break;
                 }
                 case Kind::Border: {
