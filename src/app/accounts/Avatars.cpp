@@ -38,6 +38,9 @@ namespace Avatars {
         using Clock = std::chrono::steady_clock;
 
         constexpr int SIZE = 128;
+        constexpr int AVATAR_MAX_RETRIES = 3;
+        constexpr std::chrono::seconds AVATAR_RETRY_DELAYS[AVATAR_MAX_RETRIES] = {
+                std::chrono::seconds(10), std::chrono::seconds(30), std::chrono::seconds(90)};
         constexpr const char* MAGIC = "BLBAVTR1";
         constexpr size_t MAGIC_SIZE = 8;
         const char* const PLACEHOLDER = "#default";
@@ -63,6 +66,11 @@ namespace Avatars {
             int model = -1;
         };
 
+        struct RetryState {
+            int failures = 0;
+            Clock::time_point nextAt{};
+        };
+
         using Snapshot = std::vector<std::pair<std::string, Entry>>;
 
         AsyncTasks tasks;
@@ -73,6 +81,7 @@ namespace Avatars {
         Clock::time_point changedAt;
         std::map<std::string, Entry> entries;
         std::set<std::string> requested;
+        std::map<std::string, RetryState> retries;
 
         std::filesystem::path cacheFile() {
             std::filesystem::path cache = Platform::cacheDirectory();
@@ -114,11 +123,23 @@ namespace Avatars {
         }
 
         bool forget(const std::string& key) {
+            retries.erase(key);
             size_t removed = entries.erase(key);
             for (const char* suffix : {HEAD, CUBE}) {
                 removed += entries.erase(key + suffix);
             }
             return removed != 0;
+        }
+
+        Continuation retryLater(const std::string& key) {
+            return [key] {
+                RetryState& state = retries[key];
+                if (state.failures < AVATAR_MAX_RETRIES) {
+                    int attempt = state.failures++;
+                    state.nextAt = Clock::now() + AVATAR_RETRY_DELAYS[attempt];
+                    requested.erase(key);
+                }
+            };
         }
 
         void putNumber(std::string& out, uint32_t value, int bytes) {
@@ -480,6 +501,7 @@ namespace Avatars {
         }
 
         void store(const std::string& key, const std::string& signature, const Rendered& rendered) {
+            retries.erase(key);
             entries[key] = Entry{signature, rendered.bust, 0, 0, {}};
             entries[key + HEAD] = Entry{signature, rendered.head, 0, 0, {}};
             entries[key + CUBE] = Entry{signature, rendered.cube, 0, 0, {}};
@@ -524,9 +546,13 @@ namespace Avatars {
         }
 
         void request(const blb::auth::account& account, const std::string& key) {
-            if (!requested.insert(key).second) {
+            if (requested.count(key) != 0) {
                 return;
             }
+            if (auto it = retries.find(key); it != retries.end() && Clock::now() < it->second.nextAt) {
+                return;
+            }
+            requested.insert(key);
             if (account.type == blb::auth::account_type::offline) {
                 requestLocal(key);
                 return;
@@ -540,7 +566,7 @@ namespace Avatars {
                     [key, url, fallback, model, cached](blb::cancellation_token token) -> Continuation {
                         std::optional<Look> seen = url.empty() ? std::nullopt : lookup(url, token);
                         if (!seen && fallback.empty()) {
-                            return nullptr;
+                            return token.is_cancelled() ? nullptr : retryLater(key);
                         }
                         Look look = seen ? *seen : Look{fallback, std::string(), -1};
                         // The public session profile can lag behind a model change on the same texture.
@@ -549,6 +575,7 @@ namespace Avatars {
                         }
                         if (look.skin.empty()) {
                             return [key, fallback] {
+                                retries.erase(key);
                                 if (!Profiles::cachedSkinModel(key, fallback).has_value() && forget(key)) {
                                     changed();
                                 }
@@ -556,17 +583,17 @@ namespace Avatars {
                         }
                         std::string signature = signatureOf(look);
                         if (signature == cached) {
-                            return nullptr;
+                            return [key] { retries.erase(key); };
                         }
                         std::shared_ptr<const Pixels> skin = image(look.skin, token);
                         if (skin == nullptr) {
-                            return nullptr;
+                            return token.is_cancelled() ? nullptr : retryLater(key);
                         }
                         std::shared_ptr<const Pixels> cape = look.cape.empty() ? nullptr : image(look.cape, token);
                         bool slim = look.model == 1 || (look.model < 0 && SkinRender::looksSlim(*skin));
                         std::optional<Rendered> rendered = renderAll(*skin, cape.get(), slim);
                         if (!rendered) {
-                            return nullptr;
+                            return retryLater(key);
                         }
                         return [key, fallback, model, signature, rendered] {
                             if (Profiles::cachedSkinModel(key, fallback) == model) {
@@ -574,7 +601,7 @@ namespace Avatars {
                             }
                         };
                     },
-                    [](const std::string&) -> Continuation { return nullptr; });
+                    [key](const std::string&) -> Continuation { return retryLater(key); });
         }
 
         std::shared_ptr<const Pixels> placeholder(const char* suffix) {
@@ -651,6 +678,7 @@ namespace Avatars {
 
     void refresh(const std::string& key) {
         requested.erase(key);
+        retries.erase(key);
     }
 
     void poll() {

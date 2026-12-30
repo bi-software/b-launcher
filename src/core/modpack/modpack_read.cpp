@@ -195,9 +195,13 @@ parse_curseforge (const json &doc)
           }
     }
   read_curse_files (doc, m);
-  auto overrides = text_of (doc, "overrides");
-  m.overrides
-      = { (overrides.empty () ? std::string ("overrides") : overrides) + "/" };
+  auto overrides = std::string (trim (text_of (doc, "overrides")));
+  while (!overrides.empty ()
+         && (overrides.back () == '/' || overrides.back () == '\\'))
+    overrides.pop_back ();
+  if (overrides.empty ())
+    overrides = "overrides";
+  m.overrides = { overrides + "/" };
   return m;
 }
 

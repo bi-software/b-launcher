@@ -79,14 +79,16 @@ namespace CustomDownload {
             return -1;
         }
 
+        // Decode %XX escapes in a URL path segment; '+' is literal in paths.
         std::string percentDecoded(const std::string& text) {
             std::string out;
+            out.reserve(text.size());
             for (size_t i = 0; i < text.size(); i++) {
                 if (text[i] == '%' && i + 2 < text.size() && hexDigit(text[i + 1]) >= 0 && hexDigit(text[i + 2]) >= 0) {
                     out += (char) (hexDigit(text[i + 1]) * 16 + hexDigit(text[i + 2]));
                     i += 2;
                 } else {
-                    out += text[i] == '+' ? ' ' : text[i];
+                    out += text[i];
                 }
             }
             return out;

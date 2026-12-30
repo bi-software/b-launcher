@@ -9,6 +9,7 @@
 #include <core/base/strings.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <cstdint>
 #include <map>
 #include <set>
@@ -30,6 +31,10 @@ namespace Projects {
         constexpr size_t KEPT_DETAILS = 12;
         constexpr size_t KEPT_CHANGELOGS = 80;
         constexpr size_t BRIEF_BATCH = 80;
+        constexpr int BRIEF_MAX_RETRIES = 3;
+        constexpr std::chrono::seconds BRIEF_RETRY_DELAYS[BRIEF_MAX_RETRIES] = {
+                std::chrono::seconds(5), std::chrono::seconds(15), std::chrono::seconds(45)};
+        using Clock = std::chrono::steady_clock;
 
         struct DetailEntry {
             Detail detail;
@@ -47,6 +52,8 @@ namespace Projects {
         std::map<std::string, Brief> briefs;
         std::set<std::string> wanted[2];
         std::set<std::string> asked[2];
+        std::map<std::string, int> briefFailures[2];
+        Clock::time_point briefRetryAt[2]{};
         bool fetching[2] = {false, false};
         Recent detailUse, changelogUse;
 
@@ -400,6 +407,27 @@ namespace Projects {
                     });
         }
 
+        void retryBriefs(Source source, const std::vector<std::string>& ids) {
+            const int idx = (int) source;
+            int maxAttempt = 0;
+            for (const std::string& id : ids) {
+                if (briefs.contains(keyOf(source, id))) {
+                    briefFailures[idx].erase(id);
+                    continue;
+                }
+                int& failures = briefFailures[idx][id];
+                if (failures < BRIEF_MAX_RETRIES) {
+                    ++failures;
+                    maxAttempt = std::max(maxAttempt, failures);
+                    asked[idx].erase(id);
+                    wanted[idx].insert(id);
+                }
+            }
+            if (maxAttempt > 0) {
+                briefRetryAt[idx] = Clock::now() + BRIEF_RETRY_DELAYS[std::min(maxAttempt, BRIEF_MAX_RETRIES) - 1];
+            }
+        }
+
         void fetchBriefs(Source source) {
             std::vector<std::string> ids;
             for (const std::string& id : wanted[(int) source]) {
@@ -419,9 +447,11 @@ namespace Projects {
             tasks.run(
                     [source, ids](blb::cancellation_token token) -> Continuation {
                         std::vector<Brief> found;
+                        bool complete = false;
                         if (source == Source::CurseForge) {
                             auto hits = CurseForge::fetchProjects(ids, token);
                             if (hits) {
+                                complete = true;
                                 for (const Addons::Hit& hit : *hits) {
                                     found.push_back(Brief{hit.id, hit.slug, hit.title, hit.iconUrl, Kind::Mod});
                                 }
@@ -429,6 +459,7 @@ namespace Projects {
                         } else {
                             auto doc = Modrinth::api("/projects?ids=" + blb::url_encode(json(ids).dump()), token);
                             if (doc && doc->is_array()) {
+                                complete = true;
                                 for (const json& p : *doc) {
                                     found.push_back(Brief{blb::json_text(p, "id"), blb::json_text(p, "slug"),
                                                           blb::json_text(p, "title"), blb::json_text(p, "icon_url"),
@@ -436,15 +467,27 @@ namespace Projects {
                                 }
                             }
                         }
-                        return [source, found = std::move(found)] {
-                            fetching[(int) source] = false;
+                        return [source, ids, found = std::move(found), complete] {
+                            const int idx = (int) source;
+                            fetching[idx] = false;
+                            if (!complete) {
+                                retryBriefs(source, ids);
+                                return;
+                            }
+                            briefRetryAt[idx] = {};
+                            for (const std::string& id : ids) {
+                                briefFailures[idx].erase(id);
+                            }
                             for (const Brief& brief : found) {
                                 remember(source, brief);
                             }
                         };
                     },
-                    [source](const std::string&) -> Continuation {
-                        return [source] { fetching[(int) source] = false; };
+                    [source, ids](const std::string&) -> Continuation {
+                        return [source, ids] {
+                            fetching[(int) source] = false;
+                            retryBriefs(source, ids);
+                        };
                     });
         }
 
@@ -512,6 +555,7 @@ namespace Projects {
         if (brief.id.empty()) {
             return;
         }
+        briefFailures[(int) source].erase(brief.id);
         briefs[keyOf(source, brief.id)] = brief;
         if (!brief.slug.empty()) {
             briefs[keyOf(source, brief.slug)] = brief;
@@ -558,7 +602,8 @@ namespace Projects {
     void poll() {
         tasks.poll();
         for (Source source : {Source::Modrinth, Source::CurseForge}) {
-            if (!fetching[(int) source] && !wanted[(int) source].empty()) {
+            if (!fetching[(int) source] && !wanted[(int) source].empty() &&
+                Clock::now() >= briefRetryAt[(int) source]) {
                 fetchBriefs(source);
             }
         }

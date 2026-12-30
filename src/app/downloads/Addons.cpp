@@ -28,6 +28,7 @@
 #endif
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <condition_variable>
 #include <cstring>
@@ -47,6 +48,10 @@ namespace Addons {
         // 16 KB each: the icons used last, the categories' and a few pages of results.
         constexpr size_t KEPT_ICONS = 400;
         constexpr int ICON_WORKERS = 4;
+        constexpr int ICON_MAX_RETRIES = 3;
+        constexpr std::chrono::seconds ICON_RETRY_DELAYS[ICON_MAX_RETRIES] = {
+                std::chrono::seconds(10), std::chrono::seconds(30), std::chrono::seconds(90)};
+        using Clock = std::chrono::steady_clock;
 
         CallbackQueue finished;
         blb::cancellation_source stopping;
@@ -54,6 +59,8 @@ namespace Addons {
         struct Icon {
             std::shared_ptr<const Pixels> pixels;
             bool requested = false;
+            int failures = 0;
+            Clock::time_point retryAt{};
         };
         std::unordered_map<std::string, Icon> icons;
         Recent iconUse;
@@ -199,7 +206,22 @@ namespace Addons {
                         pixels->height = ICON_SIZE;
                         pixels->rgba = std::move(*rgba);
                         pixels->dropAfterUpload = true;
-                        icons[url].pixels = std::move(pixels);
+                        Icon& entry = icons[url];
+                        entry.pixels = std::move(pixels);
+                        entry.failures = 0;
+                        entry.retryAt = {};
+                    });
+                } else if (!token.is_cancelled()) {
+                    finished.post([url] {
+                        auto it = icons.find(url);
+                        if (it == icons.end()) {
+                            return;
+                        }
+                        if (it->second.failures < ICON_MAX_RETRIES) {
+                            int attempt = it->second.failures++;
+                            it->second.requested = false;
+                            it->second.retryAt = Clock::now() + ICON_RETRY_DELAYS[attempt];
+                        }
                     });
                 }
             }
@@ -270,7 +292,7 @@ namespace Addons {
         }
         iconUse.use(url);
         Icon& entry = icons[url];
-        if (!entry.requested) {
+        if (!entry.requested && Clock::now() >= entry.retryAt) {
             entry.requested = true;
             std::lock_guard<std::mutex> guard(iconLock);
             if (iconWorkers.empty() && !iconsStopping) {
@@ -331,8 +353,10 @@ namespace Addons {
         PackContents::poll();
         Dependencies::poll();
         finished.poll();
-        // An icon still on its way, or that failed, is only its address.
-        iconUse.trim(icons, KEPT_ICONS, [](const Icon& icon) { return icon.pixels != nullptr; });
+        // Keep in-flight downloads; completed, retrying, or exhausted entries may be evicted when unused.
+        iconUse.trim(icons, KEPT_ICONS, [](const Icon& icon) {
+            return icon.pixels != nullptr || !icon.requested || icon.failures >= ICON_MAX_RETRIES;
+        });
     }
 
     void shutdown() {

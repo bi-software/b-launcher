@@ -1,9 +1,11 @@
+#include <core/base/log.hpp>
 #include <core/base/thread_pool.hpp>
 
 #include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <deque>
+#include <exception>
 #include <thread>
 #include <vector>
 
@@ -12,6 +14,7 @@ namespace b_launcher_base
 
 namespace
 {
+constexpr log::logger s_log ("thread_pool");
 thread_local const void *t_current_pool = nullptr;
 std::atomic<thread_pool *> s_shared_pool { nullptr };
 std::atomic<thread_pool *> s_io_pool { nullptr };
@@ -88,7 +91,18 @@ struct thread_pool::impl
         auto job = std::move (jobs.front ());
         jobs.pop_front ();
         lock.unlock ();
-        job ();
+        try
+          {
+            job ();
+          }
+        catch (const std::exception &e)
+          {
+            s_log.error ("uncaught exception in job: {}", e.what ());
+          }
+        catch (...)
+          {
+            s_log.error ("uncaught unknown exception in job");
+          }
         lock.lock ();
       }
     self->done = true;

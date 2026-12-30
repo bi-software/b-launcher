@@ -139,6 +139,16 @@ namespace {
         const std::string upath = buildUnicodePathExtra(rawLegacy, utf8, 0);
         checkEq(blb::decode_zip_name(rawLegacy, 0, upath), utf8, "unicode_path_extra");
 
+        // Pure ASCII fallback names (e.g. '____') must still honour a valid 0x7075 extra field.
+        const std::string rawAsciiFallback = "overrides/____/a.json";
+        const std::string asciiUpath = buildUnicodePathExtra(rawAsciiFallback, utf8, 0);
+        checkEq(blb::decode_zip_name(rawAsciiFallback, 0, asciiUpath), utf8, "unicode_path_extra_ascii_raw");
+        const std::string badAsciiUpath = buildUnicodePathExtra(rawAsciiFallback, utf8, 0x12345678u);
+        checkEq(blb::decode_zip_name(rawAsciiFallback, 0, badAsciiUpath), rawAsciiFallback,
+                "unicode_path_extra_ascii_bad_crc");
+        checkEq(blb::decode_zip_name(rawAsciiFallback, 0x0800, asciiUpath), rawAsciiFallback,
+                "unicode_path_extra_ignored_for_utf8_flag");
+
         // Mismatched CRC in 0x7075 must be ignored.
         const std::string badUpath = buildUnicodePathExtra(rawLegacy, utf8, 0x12345678u);
         const std::string decodedMismatch = blb::decode_zip_name(rawLegacy, 0, badUpath);
