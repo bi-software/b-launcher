@@ -1024,6 +1024,9 @@ namespace XamlView::detail {
                     e->padding = Thickness{};
                 }
                 addChildren(b, node, *e);
+                if (type == "Viewbox" && e->children.size() == 1 && stretchOf(p.get("Stretch"), UNIFORM) == UNIFORM) {
+                    e->kind = Kind::Viewbox;
+                }
             } else if (type == "ContentControl" || type == "ContentPresenter" || type == "Label") {
                 e->kind = Kind::Border;
                 std::string content = p.get("Content");

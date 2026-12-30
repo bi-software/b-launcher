@@ -33,6 +33,7 @@ namespace XamlView::detail {
         Wrap,
         Grid,
         Border,
+        Viewbox,
         Card,
         Text,
         Flow,
@@ -201,6 +202,7 @@ namespace XamlView::detail {
         std::string source;
         std::string fallback;
         int stretch = UNIFORM;
+        float viewScale = 1.0f;
         std::string data;
         float logoScale = 1.0f;
         Brush fill;
