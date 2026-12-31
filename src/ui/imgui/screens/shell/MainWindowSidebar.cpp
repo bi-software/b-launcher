@@ -84,6 +84,11 @@ namespace MainWindow {
             float listScroll = 0.0f;
             float listSmooth = 0.0f;
             bool scrollRestored = false;
+            // Folding an expanded folder during a drag shortens the list. A viewport at the bottom would otherwise
+            // lose the clipped scroll distance for good, so keep it until the folder is expanded again.
+            float folderDragScrollTail = 0.0f;
+            float folderDragSmoothTail = 0.0f;
+            bool folderDragScrollRestore = false;
 
             std::string holdKey;
             double holdAt = 0.0;
@@ -976,26 +981,16 @@ namespace MainWindow {
                     }
                 }
             }
-            std::vector<float> opens(sources.size());
-            float contentH = 0.0f;
-            for (size_t i = 0; i < sources.size(); i++) {
-                if (sources[i].hidden) {
-                    continue;
-                }
-                opens[i] = UiState::motion("group#open#" + sources[i].key,
-                                           isCollapsed(sources[i].key) && !searching ? 0.0f : 1.0f, 16.0f);
-                contentH += GROUP_H + groupRows(grouped[i]) * ITEM_STEP * opens[i] + GROUP_GAP;
-            }
-
-            float listBottom = height() - (topbarShown ? 0.0f : footerHeight()) - 10.0f;
-            float viewH = listBottom - listTop;
-            float maxScroll = std::max(0.0f, contentH - viewH);
+            bool holdMoved = std::abs(NewUi::mouseX - holdX) > HOLD_SLOP || std::abs(NewUi::mouseY - holdY) > HOLD_SLOP;
             if (searching) {
                 holdKey.clear();
                 dragKey.clear();
-                dragFolder.clear();
+                if (!dragFolder.empty()) {
+                    dragFolder.clear();
+                    folderDragScrollRestore = true;
+                    folderCancelSwallow = true;
+                }
             }
-            bool holdMoved = std::abs(NewUi::mouseX - holdX) > HOLD_SLOP || std::abs(NewUi::mouseY - holdY) > HOLD_SLOP;
             // A game folder's header stays held once it has been held for HOLD_TIME until the mouse moves: letting go
             // without moving still folds or unfolds it, and only a real move carries it. Instance rows keep their own
             // hold as before.
@@ -1008,6 +1003,69 @@ namespace MainWindow {
             bool lifting = !holdKey.empty() && dragKey.empty() && dragFolder.empty() &&
                     ImGui::GetTime() - holdAt >= HOLD_TIME;
             bool dragging = !dragKey.empty();
+            bool folderDragStarted = false;
+            if (lifting && holdMoved) {
+                float cursor = listTop - UiRender::snapLayout(listSmooth);
+                for (size_t i = 0; i < sources.size(); i++) {
+                    const Instances::Source& source = sources[i];
+                    if (source.hidden) {
+                        continue;
+                    }
+                    if (source.key == holdKey) {
+                        // Mark it before laying out this frame: the carried folder must immediately lose the height
+                        // of its rows so the folders below it can move underneath the pointer. Take the grab offset
+                        // from the layout that was last drawn, before the shorter list can clamp scroll. Drop its
+                        // open animation so the next frame after the drop starts from the persisted state directly.
+                        dragFolderGrab = std::clamp(holdY - cursor, 0.0f, GROUP_H);
+                        UiState::remove("group#open#" + source.key);
+                        dragFolder = holdKey;
+                        holdKey.clear();
+                        lifting = false;
+                        landFolder.clear();
+                        folderDragStarted = true;
+                        UiSound::request(UiSound::PRESS);
+                        break;
+                    }
+                    float open = UiState::getOrDefault("group#open#" + source.key,
+                                                       isCollapsed(source.key) && !searching ? 0.0f : 1.0f);
+                    cursor += GROUP_H + groupRows(grouped[i]) * ITEM_STEP * open + GROUP_GAP;
+                }
+            }
+            std::vector<float> opens(sources.size());
+            float contentH = 0.0f;
+            for (size_t i = 0; i < sources.size(); i++) {
+                if (sources[i].hidden) {
+                    continue;
+                }
+                bool carried = sources[i].key == dragFolder;
+                opens[i] = carried ? 0.0f
+                                   : UiState::motion("group#open#" + sources[i].key,
+                                                     isCollapsed(sources[i].key) && !searching ? 0.0f : 1.0f, 16.0f);
+                contentH += GROUP_H + groupRows(grouped[i]) * ITEM_STEP * opens[i] + GROUP_GAP;
+            }
+
+            float listBottom = height() - (topbarShown ? 0.0f : footerHeight()) - 10.0f;
+            float viewH = listBottom - listTop;
+            float maxScroll = std::max(0.0f, contentH - viewH);
+            if (folderDragScrollRestore) {
+                listScroll += folderDragScrollTail;
+                listSmooth += folderDragSmoothTail;
+                if (folderDragScrollTail != 0.0f || folderDragSmoothTail != 0.0f) {
+                    // The drop laid out its landing animation against the shortened, clamped list. Once the
+                    // viewport returns to its old range those offsets are in another coordinate space; snap the
+                    // headers to their final places instead of animating from the wrong positions.
+                    for (const Instances::Source& source : Instances::sources()) {
+                        UiState::put(folderShiftId(source.key), 0.0f);
+                    }
+                }
+                folderDragScrollTail = 0.0f;
+                folderDragSmoothTail = 0.0f;
+                folderDragScrollRestore = false;
+            }
+            if (folderDragStarted) {
+                folderDragScrollTail = std::max(0.0f, listScroll - maxScroll);
+                folderDragSmoothTail = std::max(0.0f, listSmooth - maxScroll);
+            }
             float room = UiState::motion("sidebar#scrollRoom", maxScroll > 0.5f ? 1.0f : 0.0f, 14.0f);
             fullListW = UiRender::snapLayout(openItemW - SCROLL_ROOM * room);
             listW = UiRender::snapLayout(itemW - SCROLL_ROOM * room * (1.0f - fold));
@@ -1050,23 +1108,6 @@ namespace MainWindow {
                 float height = GROUP_H + groupRows(grouped[i]) * ITEM_STEP * opens[i] + GROUP_GAP;
                 folders.push_back(FolderRow{i, grouped[i].size(), cursor, height, opens[i]});
                 cursor += height;
-            }
-            if (lifting) {
-                for (size_t f = 0; f < folders.size(); f++) {
-                    if (sources[folders[f].index].key == holdKey) {
-                        // A held header is only carried once the mouse actually moves; until then letting go still
-                        // folds or unfolds it.
-                        if (holdMoved) {
-                            dragFolder = holdKey;
-                            dragFolderGrab = std::clamp(holdY - folders[f].top, 0.0f, GROUP_H);
-                            holdKey.clear();
-                            lifting = false;
-                            landFolder.clear();
-                            UiSound::request(UiSound::PRESS);
-                        }
-                        break;
-                    }
-                }
             }
             bool folderDragging = !dragFolder.empty();
             int fromFolder = -1;
@@ -1196,6 +1237,9 @@ namespace MainWindow {
             }
             if (folderDragging && fromFolder < 0) {
                 dragFolder.clear();
+            }
+            if (folderDragging && dragFolder.empty()) {
+                folderDragScrollRestore = true;
             }
             if (folderCancelSwallow && !NewUi::mouseDown) {
                 folderCancelSwallow = false;
